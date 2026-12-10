@@ -35,9 +35,33 @@ somente depois de confirmar o isolamento e escolher o ambiente para o piloto.
 - Nas verificações locais, as 14 regressões da API passaram. O build web
   gerou 17 rotas. O lint encerrou com quatro avisos de imagens em componentes
   sem alteração nesta etapa.
-- A sessão usa tokens em memória. Ao recarregar a página, entre novamente
-  para retomar o fluxo. A revisão usa as datas planejadas dos últimos sete
-  dias e mostra o estado atual das tarefas.
+- O piloto instalado com o runtime `c81ee7e` pode pedir login após recarregar.
+  Na versão `0b763a1`, a sessão usa cookies HttpOnly e o teste em navegador
+  confirmou a retomada após recarga. A revisão considera as datas planejadas
+  dos últimos sete dias e mostra o estado atual das tarefas.
+
+## Abrir e retomar no Windows
+
+No computador que já tem o piloto instalado, inicie o Docker Desktop. Execute
+cada linha em uma janela separada de PowerShell, nesta ordem. Aguarde o comando
+de autenticação terminar e mantenha as janelas da API e da web abertas.
+
+```powershell
+& "$env:LOCALAPPDATA\Zenith\Piloto\Pilotar-Zenith.ps1" -Servico Auth
+& "$env:LOCALAPPDATA\Zenith\Piloto\Pilotar-Zenith.ps1" -Servico API
+& "$env:LOCALAPPDATA\Zenith\Piloto\Pilotar-Zenith.ps1" -Servico Web
+```
+
+Confira a [saúde do login](http://localhost:3120/health/ready) e a
+[saúde da API](http://localhost:3122/ready). Com ambas disponíveis, abra
+[Hoje](http://localhost:3121/hoje/) e entre com a mesma conta. Se o iniciador
+informar que a porta já está em uso, confira esses endereços antes de abrir outra instância.
+
+Ao retomar, use o mesmo iniciador. As tarefas ficam em
+`%LOCALAPPDATA%\Zenith\Piloto\zenith-pilot.sqlite`; as contas ficam no volume
+PostgreSQL do projeto Compose `zenith-pilot`. O iniciador desta instalação
+aponta para `runtime-c81ee7e`. Novos commits no GitHub exigem atualização
+do runtime para aparecerem nesse endereço.
 
 ## Ambiente do piloto local
 
