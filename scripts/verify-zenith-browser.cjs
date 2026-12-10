@@ -232,6 +232,20 @@ async function verify() {
     assert.equal(task.id, firstAttempt.task.id);
 
     const taskButton = name => page.getByRole('button', { name: `${name}: ${title}`, exact: true });
+    const civilToday = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
+    const tomorrow = new Date(civilToday + 'T00:00:00Z');
+    tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+    const tomorrowDate = tomorrow.toISOString().slice(0, 10);
+    const [planned] = await Promise.all([
+      page.waitForResponse(response => response.url() === api + '/tasks/personal/' + task.id && response.request().method() === 'PATCH'),
+      taskButton('Planejar para amanhã').click(),
+    ]);
+    assert.equal(planned.status(), 200);
+    assert.equal((await planned.json()).date, tomorrowDate);
+    await page.reload();
+    const upcoming = page.getByRole('listitem').filter({ has: page.getByText(title, { exact: true }) });
+    await upcoming.locator(`time[datetime="${tomorrowDate}"]`).waitFor();
+    assert.equal(await taskButton('Planejar para amanhã').count(), 0);
     await taskButton('Planejar para hoje').click();
     await taskButton('Concluir').click();
     await taskButton('Desfazer').waitFor();

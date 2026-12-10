@@ -123,6 +123,7 @@ export function PlanActions({ task, today, busy, onPlan }: PlanActionsProps) {
   const [date, setDate] = useState(task.date || '');
   const [dateError, setDateError] = useState('');
   const dateId = useId();
+  const tomorrow = addCivilDays(today, 1);
   const showDateButton = useRef<HTMLButtonElement>(null);
 
   function plan(event: FormEvent<HTMLFormElement>) {
@@ -151,6 +152,17 @@ export function PlanActions({ task, today, busy, onPlan }: PlanActionsProps) {
       >
         Hoje
       </button>
+      {task.date !== tomorrow && (
+        <button
+          type="button"
+          className="btn btn-secondary min-h-11"
+          aria-label={`Planejar para amanhã: ${task.title}`}
+          disabled={busy}
+          onClick={() => onPlan(task, tomorrow)}
+        >
+          Amanhã
+        </button>
+      )}
       <button
         ref={showDateButton}
         type="button"
@@ -171,7 +183,7 @@ export function PlanActions({ task, today, busy, onPlan }: PlanActionsProps) {
             autoFocus
             className="input min-h-11 min-w-0 max-w-full"
             value={date}
-            min={addCivilDays(today, 1)}
+            min={tomorrow}
             disabled={busy}
             aria-invalid={!!dateError || undefined}
             aria-describedby={dateError ? `${dateId}-error` : undefined}
