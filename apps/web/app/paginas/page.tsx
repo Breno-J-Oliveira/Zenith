@@ -13,7 +13,6 @@ interface PageItem {
   title: string;
   parentId: string | null;
   icon: string | null;
-  blocks: unknown[];
   createdAt: string;
   updatedAt: string;
 }
@@ -22,7 +21,8 @@ function PaginasPageContent() {
   const router = useRouter();
   const createFromShortcut = useSearchParams().get('new') === 'true';
   const [pages, setPages] = useState<PageItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [listStatus, setListStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState('');
   const creatingPage = useRef(false);
@@ -91,17 +91,28 @@ function PaginasPageContent() {
     if (createFromShortcut) void createPage();
   }, [createFromShortcut, createPage]);
 
-  const fetchPages = () => {
-    apiGet<PageItem[]>('/pages')
-      .then(data => { setPages(Array.isArray(data) ? data : []); setLoading(false); })
-      .catch(() => setLoading(false));
-  };
+  useEffect(() => {
+    const controller = new AbortController();
+    apiGet<PageItem[]>('/pages', { signal: controller.signal })
+      .then(data => {
+        if (controller.signal.aborted) return;
+        if (!Array.isArray(data)) throw new Error('Resposta inválida ao carregar páginas');
+        setPages(data);
+        setListStatus('ready');
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setListStatus('error');
+      });
+    return () => controller.abort();
+  }, [loadAttempt]);
 
-  useEffect(() => { fetchPages(); }, []);
+  function retryLoadingPages() {
+    setListStatus('loading');
+    setLoadAttempt(attempt => attempt + 1);
+  }
 
   const rootPages = pages.filter(p => !p.parentId);
   const totalPages = pages.length;
-  const totalBlocks = pages.reduce((acc, p) => acc + p.blocks.length, 0);
 
   return (
     <ShellLayout>
@@ -119,7 +130,9 @@ function PaginasPageContent() {
             </div>
             <div>
               <h1 className="font-orbitron text-2xl font-bold text-[var(--color-text)]">Páginas</h1>
-              <p className="text-[var(--color-text-dim)] text-sm">{totalPages} páginas · {totalBlocks} blocos</p>
+              {listStatus === 'ready' && (
+                <p className="text-[var(--color-text-dim)] text-sm">{totalPages} {totalPages === 1 ? 'página' : 'páginas'}</p>
+              )}
             </div>
           </div>
           <button
@@ -137,15 +150,22 @@ function PaginasPageContent() {
         </div>
         {createError && <p className="mb-4 text-sm text-[var(--color-danger)]" role="alert">{createError}</p>}
 
-        <p role="status" className={moveNotice ? 'mb-4 text-sm text-[var(--color-success)]' : 'sr-only'}>
+        <p role="status" className={moveNotice ? 'mb-4 text-sm text-[var(--color-text)]' : 'sr-only'}>
           {moveNotice}
         </p>
 
         {/* Content */}
-        {loading ? (
-          <div className="flex flex-col items-center justify-center py-16">
-            <div className="w-12 h-12 rounded-full border-2 border-[var(--color-surface-2)] border-t-[var(--color-violet,#6C4CFF)] animate-spin mb-4" />
+        {listStatus === 'loading' ? (
+          <div role="status" className="flex flex-col items-center justify-center py-16">
+            <div aria-hidden="true" className="w-12 h-12 rounded-full border-2 border-[var(--color-surface-2)] border-t-[var(--color-violet,#6C4CFF)] animate-spin mb-4" />
             <p className="text-[var(--color-text-dim)] text-sm">Carregando páginas...</p>
+          </div>
+        ) : listStatus === 'error' ? (
+          <div className="card space-y-4 p-6 text-center">
+            <div role="alert"><p className="font-semibold text-[var(--color-text)]">Não foi possível carregar suas páginas.</p></div>
+            <button type="button" className="btn btn-secondary min-h-11" onClick={retryLoadingPages}>
+              Tentar novamente
+            </button>
           </div>
         ) : rootPages.length === 0 ? (
           <div className="card p-12 text-center hud-border">
@@ -245,9 +265,6 @@ function PageRow({ page, allPages, depth, expanded, onToggle, onMove }: PageRowP
         >
           {page.title}
         </Link>
-        <span className="hidden sm:inline shrink-0 font-mono text-[10px] text-[var(--color-text-muted)]">
-          {page.blocks.length} blocos
-        </span>
         <button
           id={moveButtonId(page.id)}
           type="button"

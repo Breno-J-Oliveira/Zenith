@@ -27,6 +27,8 @@ const importLabels: Record<string, string> = {
   pages: 'Páginas',
   databases: 'Bases de dados',
   rows: 'Linhas',
+  blocks: 'Blocos de página',
+  pageBlocks: 'Blocos de imagem, referência ou formato incompatível',
   notifications: 'Notificações',
   chatThreads: 'Conversas',
   chatMessages: 'Mensagens',

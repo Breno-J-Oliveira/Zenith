@@ -1,3 +1,5 @@
+import { PAGE_EXPORT_VERSION, planPageImport, type PageImportPlan } from './zenith-page-transfer';
+
 type JsonRecord = Record<string, unknown>;
 type ImportField = 'string' | 'nullableString' | 'boolean' | 'int';
 
@@ -32,6 +34,7 @@ export type JsonImportData = { [Key in ImportKey]?: ImportRecord<Key>[] };
 
 export interface JsonImportPlan {
   data: JsonImportData;
+  portablePages?: PageImportPlan['pages'];
   counts: Record<string, number>;
   ignored: string[];
   errors: string[];
@@ -49,7 +52,7 @@ function isField(value: unknown, type: ImportField): boolean {
   }
 }
 
-function ignoredEntries(data: JsonRecord, plan: JsonImportPlan['data']): string[] {
+function ignoredEntries(data: JsonRecord, plan: JsonImportPlan['data'], legacyPages: boolean): string[] {
   const ignored = new Set<string>();
   for (const key of Object.keys(data)) {
     const collection = data[key];
@@ -58,7 +61,7 @@ function ignoredEntries(data: JsonRecord, plan: JsonImportPlan['data']): string[
   }
 
   if (plan.goals?.some(goal => Array.isArray(goal.milestones) && goal.milestones.length)) ignored.add('milestones');
-  if (plan.pages?.some(page => page.parentId != null || (Array.isArray(page.blocks) && page.blocks.length))) ignored.add('pageLinks');
+  if (legacyPages && plan.pages?.some(page => page.parentId != null || (Array.isArray(page.blocks) && page.blocks.length))) ignored.add('pageLinks');
   if (plan.tasks?.some(task => task.milestoneId != null || task.routineId != null || task.time != null || task.duration != null)) ignored.add('taskDetails');
   if (plan.routines?.some(routine => routine.adaptable === false)) ignored.add('routineDetails');
   return [...ignored];
@@ -83,7 +86,7 @@ export function planJsonImport(buffer: Buffer): JsonImportPlan {
     return plan;
   }
 
-  if (payload.version !== undefined && payload.version !== '1.0.0') {
+  if (payload.version !== undefined && payload.version !== '1.0.0' && payload.version !== PAGE_EXPORT_VERSION) {
     plan.errors.push('A versão do arquivo JSON não é aceita.');
     return plan;
   }
@@ -110,6 +113,17 @@ export function planJsonImport(buffer: Buffer): JsonImportPlan {
     plan.counts[key] = records.length;
   }
 
-  plan.ignored = ignoredEntries(payload.data, plan.data);
+  if (payload.version === PAGE_EXPORT_VERSION && plan.data.pages) {
+    const pages = planPageImport(plan.data.pages);
+    plan.ignored = ignoredEntries(payload.data, plan.data, false);
+    if (pages.omittedLinks) plan.ignored.push('pageLinks');
+    if (pages.omittedBlocks) plan.ignored.push('pageBlocks');
+    plan.errors.push(...pages.errors);
+    plan.portablePages = pages.pages;
+    plan.counts.pages = pages.pages.length;
+    plan.counts.blocks = pages.pages.reduce((total, page) => total + page.blocks.length, 0);
+  } else {
+    plan.ignored = ignoredEntries(payload.data, plan.data, true);
+  }
   return plan;
 }

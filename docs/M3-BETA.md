@@ -66,6 +66,13 @@ de staging dependem dos ensaios próprios.
   o schema atual. Se houver dano nos dados, preserve o estado para diagnóstico
   e ensaie o retorno a um backup isolado antes de trocar a base em uso.
 
+## Transferência de páginas
+
+O JSON 1.1.0 leva a hierarquia interna e os blocos de texto, títulos,
+tarefas marcáveis e divisores. Ao importar, a prévia indica os blocos
+incompatíveis e os vínculos omitidos. A confirmação cria cópias na conta
+de destino e reimportar o mesmo arquivo preserva as cópias já existentes.
+Arquivos 1.0.0 ainda aceitam os metadados de página do formato anterior.
 ## Ensaio de atualização e recuperação
 
 1. Em ambiente descartável, fixe o SHA anterior e crie uma fixture com duas

@@ -373,7 +373,19 @@ async function verify() {
     await editor.waitFor();
     assert.equal(await editor.inputValue(), draft);
 
+    let failPageList = true;
+    await page.route(api + '/pages', async route => {
+      if (failPageList && route.request().method() === 'GET') {
+        failPageList = false;
+        await route.fulfill({ status: 503 });
+      } else {
+        await route.continue();
+      }
+    });
     await page.goto(web + '/paginas/');
+    await page.getByRole('alert').getByText('Não foi possível carregar suas páginas.', { exact: true }).waitFor();
+    assert.equal(await page.getByText('Nenhuma página', { exact: true }).count(), 0);
+    await page.getByRole('button', { name: 'Tentar novamente', exact: true }).click();
     const openMove = title => page.getByRole('button', { name: 'Mover página: ' + title, exact: true }).click();
     const moveDialog = page.getByRole('dialog', { name: 'Mover página' });
     const destination = moveDialog.getByLabel('Destino');
@@ -422,6 +434,40 @@ async function verify() {
     for await (const chunk of stream) chunks.push(chunk);
     const exported = JSON.parse(Buffer.concat(chunks).toString('utf8'));
     assert.ok(exported.data.tasks.some(record => record.id === task.id));
+    assert.equal(exported.version, '1.1.0');
+    const pageArchive = { version: exported.version, data: { pages: exported.data.pages } };
+    async function importPages(path) {
+      const body = new FormData();
+      body.append('file', new Blob([JSON.stringify(pageArchive)], { type: 'application/json' }), 'paginas-fixture.json');
+      const response = await fetch(api + path, {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + visitorToken },
+        body,
+        signal: AbortSignal.timeout(15_000),
+      });
+      assert.equal(response.status, 200);
+      return response.json();
+    }
+    const pagePreview = await importPages('/export/import/preview');
+    assert.equal(pagePreview.counts.pages, 2);
+    assert.equal(pagePreview.counts.blocks, 1);
+    assert.deepEqual(pagePreview.errors, []);
+    const pagesBefore = await request(api + '/pages', { token: visitorToken });
+    assert.equal(pagesBefore.length, 0);
+    const restored = await importPages('/export/import');
+    assert.equal(restored.success, true);
+    const repeated = await importPages('/export/import');
+    assert.equal(repeated.success, true);
+    const visitorPages = await request(api + '/pages', { token: visitorToken });
+    const visitorParent = visitorPages.find(candidate => candidate.title === 'Nova Página');
+    const visitorChild = visitorPages.find(candidate => candidate.title === child.title);
+    assert.equal(visitorPages.length, 2);
+    assert.notEqual(visitorParent.id, pageId);
+    assert.equal(visitorChild.parentId, visitorParent.id);
+    const restoredParent = await request(api + '/pages/' + visitorParent.id, { token: visitorToken });
+    assert.equal(restoredParent.blocks[0].content.text, draft);
+    await request(api + '/pages/' + visitorParent.id, { token: ownerToken, expected: 404 });
+
 
     const malformed = {
       name: 'zenith-invalid.json',

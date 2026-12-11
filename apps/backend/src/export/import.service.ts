@@ -3,7 +3,8 @@ import { Prisma } from '@prisma/client';
 import { Injectable, Logger, BadRequestException } from '@nestjs/common';
 import { PrismaService, MOCK_USER_ID } from '../prisma.service';
 import { CsvSection, parseZenithCsv } from './zenith-csv';
-import { JsonImportData, planJsonImport } from './zenith-json-import';
+import { JsonImportPlan, planJsonImport } from './zenith-json-import';
+import { restorePortablePages } from './zenith-page-transfer';
 
 type ImportFormat = 'json' | 'csv';
 
@@ -85,14 +86,15 @@ export class ImportService {
     if (detectImportFormat(originalName, mimeType) === 'json') {
       const plan = planJsonImport(buffer);
       if (plan.errors.length) return { success: false, counts, errors: plan.errors };
-      await this.importJson(userId, plan.data, counts, errors);
+      await this.importJson(userId, plan, counts, errors);
     } else {
       await this.importCsv(userId, buffer, counts, errors);
     }
     return { success: errors.length === 0, counts, errors };
   }
 
-  private async importJson(userId: string, data: JsonImportData, counts: Record<string, number>, errors: string[]) {
+  private async importJson(userId: string, plan: JsonImportPlan, counts: Record<string, number>, errors: string[]) {
+    const { data, portablePages } = plan;
     for (const g of data.goals || []) {
       try {
         await this.prisma.goal.upsert({
@@ -140,7 +142,15 @@ export class ImportService {
         counts.appointments = (counts.appointments || 0) + 1;
       } catch (e: any) { errors.push(`appointment ${a.id}: ${e.message}`); }
     }
-    for (const p of data.pages || []) {
+    if (portablePages) {
+      try {
+        const restored = await this.prisma.$transaction(tx => restorePortablePages(tx, userId, portablePages));
+        Object.assign(counts, restored);
+      } catch {
+        errors.push('Não foi possível restaurar as páginas do arquivo. Nenhuma página desse conjunto foi gravada.');
+      }
+    }
+    for (const p of portablePages ? [] : (data.pages ?? [])) {
       try {
         await this.prisma.page.upsert({
           where: { id: p.id, userId },

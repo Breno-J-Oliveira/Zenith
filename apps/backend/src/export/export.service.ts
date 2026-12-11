@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService, MOCK_USER_ID } from '../prisma.service';
 import { csvField } from './zenith-csv';
+import { exportPortableBlocks, PAGE_EXPORT_VERSION } from './zenith-page-transfer';
 
 /**
  * ExportService — exporta todos os dados do usuário em JSON ou CSV.
@@ -29,15 +30,19 @@ export class ExportService {
       this.prisma.task.findMany({ where: { userId } }),
       this.prisma.routine.findMany({ where: { userId } }),
       this.prisma.appointment.findMany({ where: { userId } }),
-      this.prisma.page.findMany({ where: { userId } }),
+      this.prisma.page.findMany({
+        where: { userId },
+        include: { blocks: { orderBy: [{ order: 'asc' }, { id: 'asc' }] } },
+      }),
       this.prisma.database.findMany({ where: { userId }, include: { properties: true, rows: true, views: true } }),
       this.prisma.notification.findMany({ where: { userId } }),
       this.prisma.chatThread.findMany({ where: { userId } }),
       this.prisma.chatMessage.findMany({ where: { thread: { userId } } }),
     ]);
 
+    const ownedPageIds = new Set(pages.map(page => page.id));
     return {
-      version: '1.0.0',
+      version: PAGE_EXPORT_VERSION,
       exportedAt: new Date().toISOString(),
       userId,
       data: {
@@ -45,7 +50,15 @@ export class ExportService {
         tasks,
         routines,
         appointments,
-        pages,
+        pages: pages.map(({ blocks, ...page }) => {
+          const omittedParent = page.parentId != null && !ownedPageIds.has(page.parentId);
+          return {
+            ...page,
+            parentId: omittedParent ? null : page.parentId,
+            ...(omittedParent && { omittedParent }),
+            ...exportPortableBlocks(blocks),
+          };
+        }),
         databases,
         notifications,
         chatThreads,
