@@ -366,6 +366,40 @@ async function verify() {
       buffer: Buffer.alloc(20 * 1024 * 1024 + 1),
     });
     await page.getByText('Escolha um arquivo de até 20 MiB.').waitFor();
+    const csvTitle = 'Base fictícia, com vírgula';
+    const csvValue = 'Linha com "aspas", e vírgula\nsegundo trecho';
+    const csvRow = randomUUID();
+    const csvFixture = {
+      name: 'base-ficticia.csv',
+      mimeType: 'text/csv',
+      buffer: Buffer.from('# Zenith export\r\n## ' + csvTitle +
+        '\r\nid,order,Descrição\r\n' + csvRow + ',0,"' + csvValue.replaceAll('"', '""') + '"\r\n'),
+    };
+    async function importCsvFixture(file) {
+      const [importResponse] = await Promise.all([
+        page.waitForResponse(response => response.url() === api + '/export/import'),
+        page.locator('input[type=file]').setInputFiles(file),
+      ]);
+      assert.equal(importResponse.status(), 200);
+      const result = await importResponse.json();
+      assert.equal(result.success, true);
+      assert.equal(result.counts.rows, 1);
+      await page.getByText('Registros importados: 2.', { exact: true }).waitFor();
+    }
+    await importCsvFixture(csvFixture);
+    const [csvDownload] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('button', { name: /Exportar como CSV/ }).click(),
+    ]);
+    const csvStream = await csvDownload.createReadStream();
+    const csvChunks = [];
+    for await (const chunk of csvStream) csvChunks.push(chunk);
+    await importCsvFixture({ ...csvFixture, buffer: Buffer.concat(csvChunks) });
+    const { data: checkedData } = await request(api + '/export/json', { token: ownerToken });
+    const csvBase = checkedData.databases.find(database => database.title === csvTitle);
+    assert.equal(csvBase.rows.length, 1, 'Importar o CSV novamente deve manter uma linha');
+    const description = csvBase.properties.find(property => property.name === 'Descrição');
+    assert.equal(JSON.parse(csvBase.rows[0].values)[description.id], csvValue);
     const signedOutToken = (await context.cookies()).find(cookie => cookie.name === 'zenith_access')?.value;
     assert.ok(signedOutToken, 'O logout deve ser verificado com a sessão que estava ativa');
     await page.getByRole('button', { name: 'Menu da conta' }).click();

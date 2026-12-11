@@ -1,5 +1,28 @@
+import { createHash } from 'node:crypto';
+import { Prisma } from '@prisma/client';
 import { Injectable, Logger, BadRequestException } from '@nestjs/common';
 import { PrismaService, MOCK_USER_ID } from '../prisma.service';
+import { CsvSection, parseZenithCsv } from './zenith-csv';
+
+class CsvIncompatibleCellError extends Error {}
+
+function mergeCsvValues(
+  properties: { id: string; type: string }[],
+  cells: string[],
+  stored: Record<string, unknown>,
+) {
+  const values = { ...stored };
+  for (const [index, { id, type }] of properties.entries()) {
+    const cell = cells[index];
+    const previous = stored[id];
+    if (String(previous ?? '') === cell && (Object.hasOwn(stored, id) || type !== 'text')) continue;
+    if (type === 'multi_select' || type === 'relation' || (previous != null && typeof previous !== 'string')) {
+      throw new CsvIncompatibleCellError();
+    }
+    values[id] = cell;
+  }
+  return JSON.stringify(values);
+}
 
 @Injectable()
 export class ImportService {
@@ -90,60 +113,83 @@ export class ImportService {
   }
 
   private async importCsv(userId: string, buffer: Buffer, counts: Record<string, number>, errors: string[]) {
-    const lines = buffer.toString('utf8').split(/\r?\n/).filter((l) => l.trim() && !l.startsWith('#'));
-    let currentDb: { title: string; header: string[]; rows: string[][] } | null = null;
-    for (const line of lines) {
-      if (line.startsWith('## ')) {
-        if (currentDb) await this.upsertDatabase(userId, currentDb, counts);
-        currentDb = { title: line.substring(3).trim(), header: [], rows: [] };
-        continue;
-      }
-      if (!currentDb) continue;
-      const cells = line.split(',');
-      if (currentDb.header.length === 0) currentDb.header = cells;
-      else currentDb.rows.push(cells);
+    let sections: CsvSection[];
+    try {
+      sections = parseZenithCsv(buffer.toString('utf8'));
+    } catch (error) {
+      errors.push(error instanceof Error ? error.message : 'Formato CSV inválido.');
+      return;
     }
-    if (currentDb) await this.upsertDatabase(userId, currentDb, counts);
-    this.logger.log(`Import CSV done`);
+
+    for (const section of sections) {
+      try {
+        await this.prisma.$transaction((tx) => this.importCsvSection(tx, userId, section));
+        counts.databases = (counts.databases ?? 0) + 1;
+        counts.rows = (counts.rows ?? 0) + section.rows.length;
+      } catch (error) {
+        errors.push(error instanceof CsvIncompatibleCellError
+          ? 'Uma base tem alterações em células tipadas que o formato CSV não pode aplicar com segurança.'
+          : 'Não foi possível importar uma das bases do arquivo.');
+      }
+    }
   }
 
-  private async upsertDatabase(userId: string, db: { title: string; header: string[]; rows: string[][] }, counts: Record<string, number>) {
-    try {
-      const existing = await this.prisma.database.findFirst({ where: { userId, title: db.title } });
-      let dbId: string;
-      if (existing) { await this.prisma.database.update({ where: { id: existing.id }, data: { title: db.title } }); dbId = existing.id; }
-      else { const created = await this.prisma.database.create({ data: { userId, title: db.title, isPreset: false } }); dbId = created.id; }
-      const propNames = db.header.filter((h) => h !== 'id' && h !== 'order');
-      const propIdByName = new Map<string, string>();
-      const existingProps = await this.prisma.property.findMany({ where: { databaseId: dbId } });
-      for (const name of propNames) {
-        const e2 = existingProps.find((p) => p.name === name);
-        if (e2) propIdByName.set(name, e2.id);
-        else { const c = await this.prisma.property.create({ data: { databaseId: dbId, name, type: 'text', order: propIdByName.size } }); propIdByName.set(name, c.id); }
+  private async importCsvSection(tx: Prisma.TransactionClient, userId: string, section: CsvSection) {
+    const { title, header, rows } = section;
+    const matching = await tx.database.findMany({
+      where: { userId, title },
+      select: { id: true },
+      take: 2,
+    });
+    if (matching.length > 1) throw new Error('Título duplicado.');
+    const database = matching[0] ?? await tx.database.create({ data: { userId, title } });
+    const stored = await tx.property.findMany({ where: { databaseId: database.id }, orderBy: [{ order: 'asc' }, { id: 'asc' }] });
+    const unusedByName = new Map<string, { id: string; type: string }[]>();
+    for (const property of stored) {
+      const ids = unusedByName.get(property.name) ?? [];
+      ids.push(property);
+      unusedByName.set(property.name, ids);
+    }
+    const properties: { id: string; type: string }[] = [];
+    let nextOrder = stored.reduce((max, property) => Math.max(max, property.order + 1), 0);
+    for (const name of header.slice(2)) {
+      const existing = unusedByName.get(name)?.shift();
+      if (existing) {
+        properties.push(existing);
+      } else {
+        const created = await tx.property.create({
+          data: { databaseId: database.id, name, type: 'text', order: nextOrder++ },
+        });
+        properties.push(created);
       }
-      counts.databases = (counts.databases || 0) + 1;
-      for (const cells of db.rows) {
-        const idIdx = db.header.indexOf('id');
-        const orderIdx = db.header.indexOf('order');
-        const rowId = idIdx >= 0 ? cells[idIdx] : undefined;
-        const order = orderIdx >= 0 ? parseInt(cells[orderIdx], 10) || 0 : 0;
-        const values: any = {};
-        for (let i = 0; i < db.header.length; i++) {
-          const h = db.header[i];
-          if (h === 'id' || h === 'order') continue;
-          const propId = propIdByName.get(h);
-          if (propId) values[propId] = cells[i] ?? '';
-        }
-        if (rowId) {
-          await this.prisma.row.upsert({
-            where: { id: rowId, databaseId: dbId }, update: { values: JSON.stringify(values), order },
-            create: { id: rowId, databaseId: dbId, values: JSON.stringify(values), order },
-          });
-        } else {
-          await this.prisma.row.create({ data: { databaseId: dbId, values: JSON.stringify(values), order } });
-        }
-        counts.rows = (counts.rows || 0) + 1;
+    }
+
+    for (const [sourceId, rawOrder, ...cells] of rows) {
+      const order = Number(rawOrder);
+      if (!Number.isInteger(order) || order < -2147483648 || order > 2147483647) {
+        throw new Error('Ordem inválida.');
       }
-    } catch (e: any) { this.logger.error(`Erro importando database ${db.title}: ${e.message}`); }
+
+      if (!sourceId) {
+        await tx.row.create({
+          data: { databaseId: database.id, values: mergeCsvValues(properties, cells, {}), order },
+        });
+        continue;
+      }
+
+      const destinationId = createHash('sha256').update(JSON.stringify([database.id, sourceId])).digest('hex');
+      const candidates = await tx.row.findMany({
+        where: { id: { in: [sourceId, destinationId] }, databaseId: database.id },
+        select: { id: true, values: true },
+      });
+      const current = candidates.find(row => row.id === sourceId) ?? candidates[0];
+      const id = current?.id ?? destinationId;
+      const values = mergeCsvValues(properties, cells, current ? JSON.parse(current.values) : {});
+      await tx.row.upsert({
+        where: { id, databaseId: database.id },
+        create: { id, databaseId: database.id, values, order },
+        update: { values, order },
+      });
+    }
   }
 }

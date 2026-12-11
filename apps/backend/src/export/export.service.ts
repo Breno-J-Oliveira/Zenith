@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService, MOCK_USER_ID } from '../prisma.service';
+import { csvField } from './zenith-csv';
 
 /**
  * ExportService — exporta todos os dados do usuário em JSON ou CSV.
@@ -73,7 +74,10 @@ export class ExportService {
     this.logger.log(`Exportando dados CSV para userId=${userId}`);
     const databases = await this.prisma.database.findMany({
       where: { userId },
-      include: { properties: true, rows: true },
+      include: {
+        properties: { orderBy: [{ order: 'asc' }, { id: 'asc' }] },
+        rows: { orderBy: [{ order: 'asc' }, { id: 'asc' }] },
+      },
     });
 
     const lines: string[] = [];
@@ -82,9 +86,9 @@ export class ExportService {
     lines.push('');
 
     for (const db of databases) {
-      lines.push(`## ${db.title}`);
+      lines.push(`##,${csvField(db.title)}`);
       // Header
-      const header = ['id', 'order', ...db.properties.map((p) => this.escapeCsv(p.name))];
+      const header = ['id', 'order', ...db.properties.map((p) => csvField(p.name))];
       lines.push(header.join(','));
       // Rows
       for (const row of db.rows) {
@@ -93,7 +97,7 @@ export class ExportService {
         const cells = [
           row.id,
           String(row.order),
-          ...db.properties.map((p) => this.escapeCsv(String(values[p.id] ?? ''))),
+          ...db.properties.map((p) => csvField(String(values[p.id] ?? ''))),
         ];
         lines.push(cells.join(','));
       }
@@ -103,11 +107,4 @@ export class ExportService {
     return lines.join('\n');
   }
 
-  private escapeCsv(value: string): string {
-    // Escapa aspas e vírgulas
-    if (value.includes('"') || value.includes(',') || value.includes('\n')) {
-      return `"${value.replace(/"/g, '""')}"`;
-    }
-    return value;
-  }
 }
