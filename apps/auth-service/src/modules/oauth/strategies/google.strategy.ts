@@ -1,29 +1,11 @@
-import { Injectable, Logger } from '@nestjs/common';
 import { PassportStrategy } from '@nestjs/passport';
 import { Strategy, VerifyCallback } from 'passport-google-oauth20';
-import { ConfigService } from '@nestjs/config';
+import type { OAuthCredentials } from '../oauth-providers';
 
-@Injectable()
 export class GoogleStrategy extends PassportStrategy(Strategy, 'google') {
-  private readonly logger = new Logger(GoogleStrategy.name);
-
-  constructor(private configService: ConfigService) {
-    const clientID = configService.get<string>('GOOGLE_CLIENT_ID');
-    const clientSecret = configService.get<string>('GOOGLE_CLIENT_SECRET');
-    const callbackURL = configService.get<string>('GOOGLE_CALLBACK_URL');
-
-    if (!clientID || !clientSecret || !callbackURL) {
-      const msg = 'Google OAuth is not configured. Set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and GOOGLE_CALLBACK_URL.';
-      if (process.env.NODE_ENV === 'production') {
-        throw new Error(msg);
-      }
-      new Logger('GoogleStrategy').warn(msg + ' Google login will be unavailable.');
-    }
-
+  constructor(credentials: OAuthCredentials) {
     super({
-      clientID: clientID || 'placeholder-disabled',
-      clientSecret: clientSecret || 'placeholder-disabled',
-      callbackURL: callbackURL || 'http://localhost:3000/auth/google/callback',
+      ...credentials,
       scope: ['email', 'profile'],
       state: true, // M1 fix: enable CSRF protection via state parameter
       passReqToCallback: true, // Required for custom state management

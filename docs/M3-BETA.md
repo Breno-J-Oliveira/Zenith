@@ -134,7 +134,10 @@ no staging autorizado com TLS, SMTP e CAPTCHA configurados para o ambiente.
   meça o tempo de resposta da jornada no staging.
 - O CI usa um coletor SMTP descartável. A entrega em caixas reais, as
   configurações de remetente e as chaves reais de CAPTCHA exigem validação
-  no staging. Confirme também os links de login social antes dos convites.
+  no staging. O perfil de produção usa e-mail e senha. Google e GitHub
+  ficam indisponíveis nesse perfil enquanto o retorno social depender
+  de tokens na URL. Em desenvolvimento, o formulário mostra somente
+  os provedores configurados no NexusAuth.
 - Para o cadastro, configure `NEXT_PUBLIC_TURNSTILE_SITE_KEY` no build web,
   `TURNSTILE_SECRET_KEY` no NexusAuth e `TURNSTILE_EXPECTED_HOSTNAME` com o
   hostname da web sem protocolo ou porta. O NexusAuth confere a ação

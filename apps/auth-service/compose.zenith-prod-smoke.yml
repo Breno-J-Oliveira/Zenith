@@ -1,0 +1,11 @@
+# Sobre a fixture descartável de CI, depois da jornada em desenvolvimento.
+services:
+  api:
+    ports: !override
+      - "127.0.0.1:3104:3000"
+    environment:
+      NODE_ENV: production
+      CORS_ORIGINS: https://zenith-ci.example.test
+      ACCOUNT_LINK_ORIGIN: https://zenith-ci.example.test
+      TURNSTILE_EXPECTED_HOSTNAME: zenith-ci.example.test
+      REQUIRE_EMAIL_VERIFIED: "true"
