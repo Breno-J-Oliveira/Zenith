@@ -10,7 +10,7 @@
  * in-memory (não persistente — o user terá de fazer login de novo
  * após refresh).
  *
- * ATENÇÃO: Middleware Next.js corre no Edge runtime. Não podemos
+ * ATENÇÃO: O proxy roda no servidor Next.js. Não podemos
  * usar o token store em memória aqui. Por isso, esta é uma proteção
  * "best-effort" via cookie. Para proteção real, ver Fase 9 futura
  * (BFF com httpOnly cookie).
@@ -25,6 +25,7 @@ const PUBLIC_ROUTES = [
   '/register',
   '/forgot-password',
   '/verify-email',
+  '/resend-verification',
   '/reset-password',
 ];
 
@@ -39,11 +40,14 @@ const PUBLIC_PREFIXES = [
 ];
 
 function isPublicRoute(pathname: string): boolean {
-  if (PUBLIC_ROUTES.includes(pathname)) return true;
+  const normalizedPath = pathname.endsWith('/') && pathname.length > 1
+    ? pathname.slice(0, -1)
+    : pathname;
+  if (PUBLIC_ROUTES.includes(normalizedPath)) return true;
   return PUBLIC_PREFIXES.some((prefix) => pathname.startsWith(prefix));
 }
 
-export function middleware(request: NextRequest) {
+export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
   // Rotas públicas — deixar passar
@@ -59,8 +63,8 @@ export function middleware(request: NextRequest) {
 
   if (!authCookie) {
     // Não autenticado — redireciona para /login com callback
-    const loginUrl = new URL('/login', request.url);
-    loginUrl.searchParams.set('next', pathname);
+    const loginUrl = new URL('/login/', request.url);
+    loginUrl.searchParams.set('next', pathname + request.nextUrl.search);
     return NextResponse.redirect(loginUrl);
   }
 

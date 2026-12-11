@@ -10,9 +10,9 @@
  *   POST /auth/refresh         { refreshToken }           → { accessToken, refreshToken, sessionId }
  *   POST /auth/logout          { refreshToken }           → 204
  *   GET  /auth/me                                          → { id, email, name, role }
- *   POST /auth/verify-email    { token }                  → 200
+ *   POST /auth/verify-email    { token, password }                  → 200
  *   POST /auth/forgot-password { email }                  → 200
- *   POST /auth/reset-password  { token, password }        → 200
+ *   POST /auth/reset-password  { token, newPassword }        → 200
  *   POST /auth/magic-link      { email }                  → 200
  *   POST /auth/magic-link/verify { token }                → { accessToken, refreshToken }
  *   POST /auth/change-password { currentPassword, newPassword } → 200
@@ -77,7 +77,7 @@ export class NexusAuthClient {
 
   // ─── Autenticação ──────────────────────────────────────────────
 
-  async register(input: { email: string; password: string; name: string }): Promise<{ id: string; email: string; name: string }> {
+  async register(input: { email: string; password: string; name: string; captchaToken?: string }): Promise<{ id: string; email: string; name: string }> {
     return this.request('POST', '/auth/register', input);
   }
 
@@ -119,8 +119,8 @@ export class NexusAuthClient {
     });
   }
 
-  async verifyEmail(token: string): Promise<void> {
-    await this.request('POST', '/auth/verify-email', { token });
+  async verifyEmail(token: string, password: string): Promise<void> {
+    await this.request('POST', '/auth/verify-email', { token, password });
   }
 
   async forgotPassword(email: string): Promise<void> {
@@ -128,7 +128,7 @@ export class NexusAuthClient {
   }
 
   async resetPassword(token: string, password: string): Promise<void> {
-    await this.request('POST', '/auth/reset-password', { token, password });
+    await this.request('POST', '/auth/reset-password', { token, newPassword: password });
   }
 
   async requestMagicLink(email: string): Promise<void> {

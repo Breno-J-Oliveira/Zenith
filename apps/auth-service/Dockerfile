@@ -1,12 +1,12 @@
 # ---- Build stage ----
-FROM node:20-alpine AS builder
+FROM node:24-alpine AS builder
 
 RUN apk add --no-cache openssl
 
 WORKDIR /app
 
-COPY package.json package-lock.json* ./
-RUN npm install
+COPY package.json package-lock.json ./
+RUN npm ci
 
 COPY prisma ./prisma
 RUN npx prisma generate
@@ -20,7 +20,7 @@ RUN npm run build
 # via a persistent volume or Docker/k8s secret. Do NOT rely on the ad-hoc
 # key generation below — each replica would generate different keys,
 # breaking JWT verification across instances.
-FROM node:20-alpine AS production
+FROM node:24-alpine AS production
 
 RUN apk add --no-cache openssl
 
@@ -28,13 +28,14 @@ WORKDIR /app
 
 ENV NODE_ENV=production
 
-COPY package.json package-lock.json* ./
-RUN npm install --omit=dev && npm cache clean --force
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev && npm cache clean --force
 
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/prisma ./prisma
 COPY --from=builder /app/node_modules/.prisma ./node_modules/.prisma
 COPY --from=builder /app/node_modules/@prisma ./node_modules/@prisma
+COPY --from=builder /app/node_modules/prisma ./node_modules/prisma
 
 RUN mkdir -p /app/keys && chown node:node /app/keys
 
@@ -55,5 +56,5 @@ CMD ["sh", "-c", "\
     openssl genrsa -out /app/keys/private.pem 2048 && \
     openssl rsa -in /app/keys/private.pem -pubout -out /app/keys/public.pem; \
   fi && \
-  npx prisma migrate deploy && \
+  node node_modules/prisma/build/index.js migrate deploy && \
   node dist/main"]

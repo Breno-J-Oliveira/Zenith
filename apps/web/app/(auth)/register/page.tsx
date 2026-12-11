@@ -1,9 +1,14 @@
 'use client';
 
+import { Eye, EyeOff } from 'lucide-react';
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '../../../components/auth/AuthProvider';
+import { RegistrationChallenge } from '@/components/auth/RegistrationChallenge';
+import { ZenithMark } from '@/components/layout/ZenithMark';
+
+const captchaSiteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY;
 
 export default function RegisterPage() {
   const router = useRouter();
@@ -15,6 +20,9 @@ export default function RegisterPage() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [submitted, setSubmitted] = useState(false);
+  const [captchaToken, setCaptchaToken] = useState('');
+  const [captchaAttempt, setCaptchaAttempt] = useState(0);
   const [localError, setLocalError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -53,15 +61,24 @@ export default function RegisterPage() {
       setLocalError('As passwords não coincidem.');
       return;
     }
+    if (captchaSiteKey && !captchaToken) {
+      setLocalError('Conclua a verificação de segurança para continuar.');
+      return;
+    }
     setSubmitting(true);
     try {
-      await register(email, password, name);
-      // Se o registro retornar sem erro, redireciona para login
-      router.push('/login?registered=true');
+      await register(email, password, name, captchaToken || undefined);
+      setPassword('');
+      setConfirmPassword('');
+      setSubmitted(true);
     } catch (err) {
+      setCaptchaToken('');
+      setCaptchaAttempt(count => count + 1);
       const msg = (err as Error).message || 'Erro ao registar';
       // Traduzir erros comuns do NexusAuth
-      if (msg.includes('already') || msg.includes('exists') || msg.includes('registered')) {
+      if (/captcha/i.test(msg)) {
+        setLocalError('Não foi possível concluir a verificação. Tente novamente.');
+      } else if (msg.includes('already') || msg.includes('exists') || msg.includes('registered')) {
         setLocalError('Este email já está registado. Tenta fazer login.');
       } else if (msg.includes('password') || msg.includes('Password')) {
         setLocalError('Password não cumpre os requisitos de segurança.');
@@ -73,13 +90,27 @@ export default function RegisterPage() {
     }
   };
 
+  if (submitted) {
+    return (
+      <div className="grid min-h-screen place-items-center px-4 py-12">
+        <main className="card hud-border w-full max-w-md space-y-4 p-6 sm:p-8">
+          <ZenithMark className="h-10 w-10 text-[var(--color-primary)]" />
+          <h1 className="font-orbitron text-xl font-bold">Confira seu e-mail</h1>
+          <p role="status">Se o endereço estiver elegível, você receberá o link de confirmação. Confira também a pasta de spam.</p>
+          <Link href="/resend-verification/" className="btn btn-secondary min-h-11 w-full">Reenviar confirmação</Link>
+          <Link href="/login/" className="btn btn-primary min-h-11 w-full">Voltar ao login</Link>
+        </main>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen flex items-center justify-center bg-[var(--color-bg)] px-4 py-12 relative overflow-hidden">
       <div className="absolute inset-0 grid-bg opacity-30 pointer-events-none" />
 
       <div className="relative w-full max-w-md">
         <div className="flex flex-col items-center mb-8">
-          <div className="text-6xl mb-4">✦</div>
+          <ZenithMark className="mb-4 h-14 w-14 text-[var(--color-primary)]" />
           <h1 className="font-orbitron text-3xl font-bold tracking-wide">
             <span className="text-primary">Z</span>
             <span className="text-[var(--color-text)]">ENITH</span>
@@ -108,11 +139,12 @@ export default function RegisterPage() {
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
-              <label className="font-mono text-[10px] text-[var(--color-text-dim)] tracking-wider block mb-2">
-                NOME
+              <label className="font-mono text-[10px] text-[var(--color-text-dim)] tracking-wider block mb-2" htmlFor="register-name">
+                Nome
               </label>
               <input
                 type="text"
+                id="register-name"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="O teu nome"
@@ -125,11 +157,12 @@ export default function RegisterPage() {
             </div>
 
             <div>
-              <label className="font-mono text-[10px] text-[var(--color-text-dim)] tracking-wider block mb-2">
-                EMAIL
+              <label className="font-mono text-[10px] text-[var(--color-text-dim)] tracking-wider block mb-2" htmlFor="register-email">
+                E-mail
               </label>
               <input
                 type="email"
+                id="register-email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="voce@exemplo.com"
@@ -141,13 +174,14 @@ export default function RegisterPage() {
             </div>
 
             <div>
-              <label className="font-mono text-[10px] text-[var(--color-text-dim)] tracking-wider block mb-2">
-                PASSWORD
+              <label className="font-mono text-[10px] text-[var(--color-text-dim)] tracking-wider block mb-2" htmlFor="register-password">
+                Senha
               </label>
               <div className="relative">
                 <input
                   type={showPassword ? 'text' : 'password'}
-                  value={password}
+                  id="register-password"
+                value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Cria uma password forte"
                   required
@@ -159,9 +193,9 @@ export default function RegisterPage() {
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
                   className="absolute right-2 top-1/2 -translate-y-1/2 p-2 text-[var(--color-text-dim)] hover:text-[var(--color-text)] transition-colors"
-                  tabIndex={-1}
+                  aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
                 >
-                  {showPassword ? '🙈' : '👁️'}
+                  {showPassword ? <EyeOff aria-hidden="true" className="h-4 w-4 shrink-0" /> : <Eye aria-hidden="true" className="h-4 w-4 shrink-0" />}
                 </button>
               </div>
               {/* Requisitos de senha em tempo real */}
@@ -188,11 +222,12 @@ export default function RegisterPage() {
             </div>
 
             <div>
-              <label className="font-mono text-[10px] text-[var(--color-text-dim)] tracking-wider block mb-2">
-                CONFIRMAR PASSWORD
+              <label className="font-mono text-[10px] text-[var(--color-text-dim)] tracking-wider block mb-2" htmlFor="register-confirm">
+                Confirmar senha
               </label>
               <input
                 type={showPassword ? 'text' : 'password'}
+                id="register-confirm"
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
                 placeholder="Repete a password"
@@ -218,9 +253,12 @@ export default function RegisterPage() {
               </div>
             )}
 
+            {captchaSiteKey && (
+              <RegistrationChallenge key={captchaAttempt} siteKey={captchaSiteKey} onToken={setCaptchaToken} />
+            )}
             <button
               type="submit"
-              disabled={submitting || loading || !allValid}
+              disabled={submitting || loading || !allValid || (!!captchaSiteKey && !captchaToken)}
               className="btn btn-primary w-full"
             >
               {submitting ? (

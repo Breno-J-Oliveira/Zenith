@@ -1,0 +1,563 @@
+const assert = require('node:assert/strict');
+const { randomUUID, createHash } = require('node:crypto');
+const { writeFile } = require('node:fs/promises');
+const { join } = require('node:path');
+const { chromium } = require('playwright');
+
+const web = 'http://localhost:3101';
+const auth = 'http://localhost:3100';
+const api = 'http://localhost:3102';
+
+async function request(url, { body, token, expected = 200 } = {}) {
+  const response = await fetch(url, {
+    method: body ? 'POST' : 'GET',
+    headers: {
+      ...(body && { 'Content-Type': 'application/json' }),
+      ...(token && { Authorization: `Bearer ${token}` }),
+    },
+    body: body && JSON.stringify(body),
+    signal: AbortSignal.timeout(15_000),
+  });
+  assert.equal(response.status, expected, `${new URL(url).pathname} retornou HTTP ${response.status}`);
+  return response.json();
+}
+
+function fixtureCredentials() {
+  const suffix = randomUUID();
+  return {
+    email: `zenith-${suffix}@example.com`,
+    password: `Fixture!9A${suffix.replace(/abcd|1234|(.)\1{3,}/gi, '-q-')}`,
+  };
+}
+
+async function mailLink(email, kind, previousMessageId) {
+  const expectedPath = kind === 'reset' ? '/reset-password/' : '/verify-email/';
+  const subject = kind === 'reset' ? 'Redefina sua senha no Zenith' : 'Confirme seu e-mail no Zenith';
+  const mailbox = 'http://127.0.0.1:8025/api/v1';
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline) {
+    const { messages } = await request(mailbox + '/messages');
+    const match = messages.find(message => message.ID !== previousMessageId &&
+      message.Subject === subject && message.To.some(to => to.Address === email));
+    if (match) {
+      const message = await request(mailbox + '/message/' + match.ID);
+      const link = message.Text.match(/https?:\/\/[^\s]+/)?.[0];
+      assert.ok(link, 'A mensagem deve conter um link');
+      const url = new URL(link);
+      assert.equal(url.origin, web);
+      assert.equal(url.pathname, expectedPath);
+      assert.match(url.hash, /^#[a-f0-9-]{36}$/i);
+      return { url, id: match.ID };
+    }
+    await new Promise(resolve => setTimeout(resolve, 300));
+  }
+  throw new Error(`O e-mail de ${kind} não chegou à caixa de teste`);
+}
+
+async function confirmedFixture(name) {
+  const credentials = fixtureCredentials();
+  await request(auth + '/auth/register', { body: { ...credentials, name }, expected: 201 });
+  const verification = await mailLink(credentials.email, 'verification');
+  const chosenPassword = credentials.password + '!Dono8';
+  const mismatch = await request(auth + '/auth/verify-email', {
+    body: { token: verification.url.hash.slice(1), password: chosenPassword },
+    expected: 400,
+  });
+  assert.equal(mismatch.code, 'VERIFICATION_PASSWORD_MISMATCH');
+  await request(auth + '/auth/forgot-password', { body: { email: credentials.email }, expected: 201 });
+  const { url } = await mailLink(credentials.email, 'reset');
+  await request(auth + '/auth/reset-password', {
+    body: { token: url.hash.slice(1), newPassword: chosenPassword },
+    expected: 201,
+  });
+  await request(auth + '/auth/verify-email', {
+    body: { token: verification.url.hash.slice(1), password: credentials.password },
+    expected: 400,
+  });
+  return { ...credentials, password: chosenPassword };
+}
+
+async function registerFromBrowser(page, credentials) {
+  await page.route(url => url.origin === 'https://challenges.cloudflare.com' &&
+    url.pathname === '/turnstile/v0/api.js', route => route.fulfill({
+    contentType: 'application/javascript',
+    body: `
+      window.turnstile = {
+        render(container, options) {
+          if (options.action !== 'zenith_register') throw new Error('Ação inesperada');
+          window.zenithTestChallenge = options;
+          return 'fixture';
+        },
+        reset() { window.zenithTestChallenge.callback('zenith-ci-captcha-token'); },
+        remove() {},
+      };
+    `,
+  }));
+  await page.goto(web + '/register/');
+  await page.getByLabel('Nome', { exact: true }).fill('Zenith Fixture A');
+  await page.getByLabel('E-mail', { exact: true }).fill(credentials.email);
+  await page.getByLabel('Senha', { exact: true }).fill(credentials.password);
+  await page.getByLabel('Confirmar senha', { exact: true }).fill(credentials.password);
+  const create = page.getByRole('button', { name: 'Criar conta', exact: true });
+  await page.waitForFunction(() => Boolean(window.zenithTestChallenge));
+  assert.equal(await create.isEnabled(), false);
+  await page.evaluate(() => window.zenithTestChallenge['expired-callback']());
+  await page.getByText('A verificação expirou. Tente novamente.').waitFor();
+  await page.getByRole('button', { name: 'Refazer verificação', exact: true }).click();
+  const [registration] = await Promise.all([
+    page.waitForResponse(response => response.url() === auth + '/auth/register' && response.request().method() === 'POST'),
+    create.click(),
+  ]);
+  assert.equal(registration.status(), 201);
+  assert.equal(registration.request().postDataJSON().captchaToken, 'zenith-ci-captcha-token');
+  await page.getByRole('heading', { name: 'Confira seu e-mail' }).waitFor();
+
+  const first = await mailLink(credentials.email, 'verification');
+  await page.getByRole('link', { name: 'Reenviar confirmação', exact: true }).click();
+  await page.getByLabel('E-mail', { exact: true }).fill(credentials.email);
+  await page.getByRole('button', { name: 'Solicitar link', exact: true }).click();
+  await page.getByText('Se o endereço estiver elegível', { exact: false }).waitFor();
+  const resent = await mailLink(credentials.email, 'verification', first.id);
+  assert.equal(first.url.hash === resent.url.hash, false);
+
+  let clickedVerificationRequests = 0;
+  page.on('request', request => {
+    if (request.method() === 'POST' && request.url() === auth + '/auth/verify-email') clickedVerificationRequests++;
+  });
+  await page.goto(resent.url.href);
+  const confirmation = page.getByRole('button', { name: 'Confirmar e-mail', exact: true });
+  await confirmation.waitFor();
+  assert.equal(new URL(page.url()).hash, '');
+  assert.equal(clickedVerificationRequests, 0, 'Abrir o link não deve confirmar o e-mail');
+  await page.getByLabel('Senha do cadastro').fill(credentials.password);
+  await confirmation.click();
+  await page.getByText('E-mail confirmado. Sua conta está pronta para entrar.').waitFor();
+  assert.equal(clickedVerificationRequests, 1);
+  await request(auth + '/auth/verify-email', { body: { token: first.url.hash.slice(1), password: credentials.password }, expected: 400 });
+  const generic = await request(auth + '/auth/resend-verification', { body: { email: 'missing@example.com' }, expected: 202 });
+  const verified = await request(auth + '/auth/resend-verification', { body: { email: credentials.email }, expected: 202 });
+  assert.deepEqual(verified, generic);
+}
+
+async function verifyPasswordRecovery(page, owner, previousSession) {
+  await page.goto(web + '/forgot-password/');
+  await page.getByLabel('E-mail', { exact: true }).fill(owner.email);
+  await page.getByRole('button', { name: 'Solicitar link', exact: true }).click();
+  await page.getByText('Se o endereço estiver elegível', { exact: false }).waitFor();
+  const { url } = await mailLink(owner.email, 'reset');
+  await page.goto(url.href);
+  const password = page.getByLabel('Nova senha', { exact: true });
+  const confirmation = page.getByLabel('Confirmar nova senha', { exact: true });
+  const save = page.getByRole('button', { name: 'Salvar nova senha', exact: true });
+  await password.fill(owner.password);
+  await confirmation.fill(owner.password);
+  await save.click();
+  await page.getByText('Escolha uma senha diferente das últimas que você usou.').waitFor();
+  const newPassword = owner.password + '!Nova8';
+  await password.fill(newPassword);
+  await confirmation.fill(newPassword);
+  await save.click();
+  await page.getByText('Senha alterada. Entre com sua nova senha.').waitFor();
+  await request(auth + '/auth/refresh', { body: { refreshToken: previousSession.refreshToken }, expected: 401 });
+  await request(api + '/auth/me', { token: previousSession.accessToken, expected: 401 });
+  await request(auth + '/auth/reset-password', { body: { token: url.hash.slice(1), newPassword }, expected: 400 });
+  await request(auth + '/auth/login', { body: owner, expected: 401 });
+  await page.getByRole('link', { name: 'Entrar no Zenith', exact: true }).click();
+  await signIn(page, { ...owner, password: newPassword });
+  await page.waitForURL(url => url.pathname === '/dashboard/');
+}
+
+async function signIn(page, credentials) {
+  const email = page.locator('#login-email');
+  const password = page.locator('#login-password');
+  await email.waitFor();
+  await email.fill(credentials.email);
+  await password.fill(credentials.password);
+  await page.getByRole('button', { name: 'Entrar', exact: true }).click();
+}
+
+async function verify() {
+  const owner = fixtureCredentials();
+  const visitor = await confirmedFixture('Zenith Fixture B');
+  const { accessToken: visitorToken } = await request(auth + '/auth/login', { body: visitor });
+  assert.ok(visitorToken, 'A segunda conta deve receber um access token');
+
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({
+      viewport: { width: 390, height: 844 },
+      isMobile: true,
+      hasTouch: true,
+      locale: 'pt-BR',
+      timezoneId: 'America/Sao_Paulo',
+    });
+    page.setDefaultTimeout(15_000);
+
+    await registerFromBrowser(page, owner);
+    const today = '/hoje/?new=true';
+    await page.goto(web + today);
+    await page.waitForURL(url => url.pathname === '/login/');
+    assert.equal(new URL(page.url()).searchParams.get('next'), today);
+    await signIn(page, owner);
+    await page.waitForURL(url => url.pathname === '/hoje/' && url.searchParams.get('new') === 'true');
+
+    const captureUrl = api + '/tasks/capture';
+    const title = 'Revisar a rotina de teste';
+    let firstAttempt;
+    await page.route(captureUrl, async route => {
+      if (route.request().method() !== 'POST' || firstAttempt) return route.continue();
+      // A API recebe e grava. Somente a resposta é perdida pelo navegador.
+      const response = await route.fetch();
+      firstAttempt = {
+        status: response.status(),
+        task: await response.json(),
+        requestId: route.request().postDataJSON().requestId,
+      };
+      await route.abort();
+    });
+
+    const capture = page.getByLabel('Captura rápida', { exact: true });
+    await capture.fill(title);
+    await capture.press('Enter');
+    await page.getByText('Não foi possível confirmar a captura. Seu texto foi mantido. Tente novamente.').waitFor();
+    assert.equal(await capture.inputValue(), title);
+    assert.equal(firstAttempt?.status, 201);
+    assert.ok(firstAttempt?.requestId);
+
+    const [retry] = await Promise.all([
+      page.waitForResponse(response => response.url() === captureUrl && response.request().method() === 'POST'),
+      capture.press('Enter'),
+    ]);
+    assert.equal(retry.status(), 201);
+    assert.equal(retry.request().postDataJSON().requestId, firstAttempt.requestId);
+    const task = await retry.json();
+    assert.equal(task.id, firstAttempt.task.id);
+
+    const taskButton = name => page.getByRole('button', { name: `${name}: ${title}`, exact: true });
+    const civilToday = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
+    const tomorrow = new Date(civilToday + 'T00:00:00Z');
+    tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+    const tomorrowDate = tomorrow.toISOString().slice(0, 10);
+    const [planned] = await Promise.all([
+      page.waitForResponse(response => response.url() === api + '/tasks/personal/' + task.id && response.request().method() === 'PATCH'),
+      taskButton('Planejar para amanhã').click(),
+    ]);
+    assert.equal(planned.status(), 200);
+    assert.equal((await planned.json()).date, tomorrowDate);
+    await page.reload();
+    const upcoming = page.getByRole('listitem').filter({ has: page.getByText(title, { exact: true }) });
+    await upcoming.locator(`time[datetime="${tomorrowDate}"]`).waitFor();
+    assert.equal(await taskButton('Planejar para amanhã').count(), 0);
+    await taskButton('Planejar para hoje').click();
+    await taskButton('Concluir').click();
+    await taskButton('Desfazer').waitFor();
+
+    const navigation = page.getByRole('navigation', { name: 'Navegação móvel' });
+    await navigation.getByText('Mais', { exact: true }).click();
+    await navigation.getByRole('link', { name: 'Relatório', exact: true }).click();
+    await page.getByRole('heading', { name: 'Revisão semanal' }).waitFor();
+    await page.getByText(title, { exact: true }).waitFor();
+    assert.equal(await page.getByText(title, { exact: true }).count(), 1);
+
+    await page.reload();
+    await page.getByText(title, { exact: true }).waitFor();
+    const context = page.context();
+    const refresh = (await context.cookies()).find(cookie => cookie.name === 'zenith_refresh');
+    assert.equal(refresh?.httpOnly, true);
+    const rejected = await context.request.post(web + '/api/session/', {
+      headers: { Origin: 'http://example.invalid' },
+      data: { action: 'logout' },
+    });
+    assert.equal(rejected.status(), 403);
+
+    await context.clearCookies({ name: 'zenith_access' });
+    await page.reload();
+    await page.getByText(title, { exact: true }).waitFor();
+    const rotated = (await context.cookies()).find(cookie => cookie.name === 'zenith_refresh');
+    assert.ok(rotated?.value && rotated.value !== refresh.value, 'O NexusAuth deve rotacionar o refresh');
+
+    await request(`${api}/tasks/${task.id}`, { token: visitorToken, expected: 404 });
+    const ownerToken = (await context.cookies()).find(cookie => cookie.name === 'zenith_access')?.value;
+    assert.ok(ownerToken, 'A conta proprietária deve receber um access token');
+    const image = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aH3sAAAAASUVORK5CYII=',
+      'base64',
+    );
+    const fileUpload = new FormData();
+    fileUpload.append('file', new Blob([image], { type: 'image/png' }), 'fixture-zenith.png');
+    const storedUpload = await fetch(api + '/uploads', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + ownerToken },
+      body: fileUpload,
+      signal: AbortSignal.timeout(15_000),
+    });
+    assert.equal(storedUpload.status, 201);
+    const { url: uploadPath, filename, size } = await storedUpload.json();
+    assert.match(uploadPath, /^\/uploads\/\d+-[a-f0-9]{16}\.png$/);
+    assert.equal(size, image.length);
+    const downloadOptions = token => ({
+      headers: { Authorization: 'Bearer ' + token },
+      signal: AbortSignal.timeout(15_000),
+    });
+    const privateUpload = await fetch(api + uploadPath, downloadOptions(ownerToken));
+    assert.equal(privateUpload.status, 200);
+    assert.equal(privateUpload.headers.get('cache-control'), 'private, no-store');
+    assert.deepEqual(Buffer.from(await privateUpload.arrayBuffer()), image);
+    const otherUpload = await fetch(api + uploadPath, downloadOptions(visitorToken));
+    assert.equal(otherUpload.status, 404);
+    if (process.env.RUNNER_TEMP) {
+      const { id: ownerId } = await request(api + '/auth/me', { token: ownerToken });
+      const sha256 = value => createHash('sha256').update(value).digest('hex');
+      await writeFile(join(process.env.RUNNER_TEMP, 'zenith-upload-fixture.json'), JSON.stringify({
+        owner: sha256(ownerId), filename, sha256: sha256(image),
+      }), { mode: 0o600 });
+    }
+    const savedTask = await request(`${api}/tasks/${task.id}`, { token: ownerToken });
+    assert.equal(savedTask.completed, true);
+
+    await navigation.getByRole('link', { name: 'Calendário', exact: true }).click();
+    await page.getByRole('heading', { name: 'Calendário', exact: true }).waitFor();
+    await page.getByRole('region', { name: 'Agenda do dia' }).getByText(title, { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Grade', exact: true }).click();
+    await page.getByText('✓ ' + title, { exact: true }).waitFor();
+
+    await navigation.getByText('Mais', { exact: true }).click();
+    await navigation.getByRole('link', { name: 'Páginas', exact: true }).click();
+    const newPage = api + '/pages';
+    const [created] = await Promise.all([
+      page.waitForResponse(response => response.url() === newPage && response.request().method() === 'POST'),
+      page.getByRole('button', { name: 'Nova Página', exact: true }).click(),
+    ]);
+    assert.equal(created.status(), 201);
+    const { id: pageId } = await created.json();
+    await page.waitForURL(url => url.pathname === `/paginas/${pageId}/`);
+    const pageTitle = page.getByPlaceholder('Sem título', { exact: true });
+    await pageTitle.waitFor();
+    assert.equal(await pageTitle.inputValue(), 'Nova Página');
+    const savedPage = await request(`${api}/pages/${pageId}`, { token: ownerToken });
+    assert.equal(savedPage.title, 'Nova Página');
+    await request(`${api}/pages/${pageId}`, { token: visitorToken, expected: 404 });
+    await request(api + '/pages', {
+      token: visitorToken,
+      body: { title: 'Página fictícia em outra conta', parentId: pageId },
+      expected: 404,
+    });
+    const child = await request(api + '/pages', {
+      token: ownerToken,
+      body: { title: 'Página filha fictícia', parentId: pageId },
+      expected: 201,
+    });
+    const hierarchy = await request(`${api}/pages/${pageId}`, { token: ownerToken });
+    assert.deepEqual(hierarchy.children, [child.id]);
+
+    await page.getByRole('button', { name: /adicionar bloco/i }).click();
+    await page.getByRole('button', { name: 'Texto', exact: true }).click();
+    const editor = page.getByRole('textbox', { name: 'Texto do bloco' });
+    const draft = 'Resumo fictício\nSegunda linha';
+    await editor.fill(draft);
+    let dropNextSave = true;
+    await page.route('**/pages/blocks/*', async route => {
+      if (dropNextSave && route.request().method() === 'PATCH') {
+        dropNextSave = false;
+        await route.abort();
+      } else {
+        await route.continue();
+      }
+    });
+    await page.getByRole('button', { name: 'Salvar bloco' }).click();
+    await page.getByText('Falha ao salvar. Seu texto foi mantido nesta página.').waitFor();
+    assert.equal(await editor.inputValue(), draft);
+    await page.getByRole('button', { name: 'Tentar salvar novamente' }).click();
+    await page.getByText('Bloco salvo.').waitFor();
+    await page.reload();
+    await editor.waitFor();
+    assert.equal(await editor.inputValue(), draft);
+
+    let failPageList = true;
+    await page.route(api + '/pages', async route => {
+      if (failPageList && route.request().method() === 'GET') {
+        failPageList = false;
+        await route.fulfill({ status: 503 });
+      } else {
+        await route.continue();
+      }
+    });
+    await page.goto(web + '/paginas/');
+    await page.getByRole('alert').getByText('Não foi possível carregar suas páginas.', { exact: true }).waitFor();
+    assert.equal(await page.getByText('Nenhuma página', { exact: true }).count(), 0);
+    await page.getByRole('button', { name: 'Tentar novamente', exact: true }).click();
+    const openMove = title => page.getByRole('button', { name: 'Mover página: ' + title, exact: true }).click();
+    const moveDialog = page.getByRole('dialog', { name: 'Mover página' });
+    const destination = moveDialog.getByLabel('Destino');
+    const move = moveDialog.getByRole('button', { name: 'Mover', exact: true });
+    const moved = page.getByText('Página movida.', { exact: true });
+
+    await openMove('Nova Página');
+    await destination.waitFor();
+    assert.equal(await destination.locator('option').filter({ hasText: child.title }).count(), 0);
+    await moveDialog.getByRole('button', { name: 'Cancelar', exact: true }).click();
+    await page.getByRole('button', { name: 'Expandir subpáginas de Nova Página', exact: true }).click();
+    await openMove(child.title);
+    await destination.selectOption({ label: 'Raiz' });
+    let failMove = true;
+    await page.route('**/pages/' + child.id, async route => {
+      if (failMove && route.request().method() === 'PATCH') {
+        failMove = false;
+        await route.fulfill({ status: 503 });
+      } else {
+        await route.continue();
+      }
+    });
+    await move.click();
+    await moveDialog.getByText('Não foi possível mover a página. Tente novamente.').waitFor();
+    assert.equal(await destination.inputValue(), '');
+    await move.click();
+    await moved.waitFor();
+    const movedChild = await request(api + '/pages/' + child.id, { token: ownerToken });
+    assert.equal(movedChild.parentId, null);
+
+    await openMove(child.title);
+    await destination.selectOption(pageId);
+    await move.click();
+    await moved.waitFor();
+    const returnedChild = await request(api + '/pages/' + child.id, { token: ownerToken });
+    assert.equal(returnedChild.parentId, pageId);
+    await request(api + '/pages/' + child.id, { token: visitorToken, expected: 404 });
+    await page.goto(web + '/settings/');
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('button', { name: /Exportar como JSON/ }).click(),
+    ]);
+    assert.match(download.suggestedFilename(), /^zenith-export-\d{4}-\d{2}-\d{2}\.json$/);
+    const stream = await download.createReadStream();
+    const chunks = [];
+    for await (const chunk of stream) chunks.push(chunk);
+    const exported = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    assert.ok(exported.data.tasks.some(record => record.id === task.id));
+    assert.equal(exported.version, '1.1.0');
+    const pageArchive = { version: exported.version, data: { pages: exported.data.pages } };
+    async function importPages(path) {
+      const body = new FormData();
+      body.append('file', new Blob([JSON.stringify(pageArchive)], { type: 'application/json' }), 'paginas-fixture.json');
+      const response = await fetch(api + path, {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + visitorToken },
+        body,
+        signal: AbortSignal.timeout(15_000),
+      });
+      assert.equal(response.status, 200);
+      return response.json();
+    }
+    const pagePreview = await importPages('/export/import/preview');
+    assert.equal(pagePreview.counts.pages, 2);
+    assert.equal(pagePreview.counts.blocks, 1);
+    assert.deepEqual(pagePreview.errors, []);
+    const pagesBefore = await request(api + '/pages', { token: visitorToken });
+    assert.equal(pagesBefore.length, 0);
+    const restored = await importPages('/export/import');
+    assert.equal(restored.success, true);
+    const repeated = await importPages('/export/import');
+    assert.equal(repeated.success, true);
+    const visitorPages = await request(api + '/pages', { token: visitorToken });
+    const visitorParent = visitorPages.find(candidate => candidate.title === 'Nova Página');
+    const visitorChild = visitorPages.find(candidate => candidate.title === child.title);
+    assert.equal(visitorPages.length, 2);
+    assert.notEqual(visitorParent.id, pageId);
+    assert.equal(visitorChild.parentId, visitorParent.id);
+    const restoredParent = await request(api + '/pages/' + visitorParent.id, { token: visitorToken });
+    assert.equal(restoredParent.blocks[0].content.text, draft);
+    await request(api + '/pages/' + visitorParent.id, { token: ownerToken, expected: 404 });
+
+
+    const malformed = {
+      name: 'zenith-invalid.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from('{'),
+    };
+    const confirmImport = page.getByRole('button', { name: 'Confirmar importação', exact: true });
+    async function previewImport(file) {
+      const [response] = await Promise.all([
+        page.waitForResponse(response => response.url() === api + '/export/import/preview'),
+        page.locator('input[type=file]').setInputFiles(file),
+      ]);
+      assert.equal(response.status(), 200);
+      return response.json();
+    }
+    const rejectedPreview = await previewImport(malformed);
+    assert.ok(rejectedPreview.errors.length > 0);
+    await page.getByText(rejectedPreview.errors[0], { exact: true }).waitFor();
+    assert.equal(await confirmImport.isVisible() && await confirmImport.isEnabled(), false);
+    await page.locator('input[type=file]').setInputFiles({
+      ...malformed,
+      buffer: Buffer.alloc(20 * 1024 * 1024 + 1),
+    });
+    await page.getByText('Escolha um arquivo de até 20 MiB.').waitFor();
+    const csvTitle = 'Base fictícia, com vírgula';
+    const csvValue = 'Linha com "aspas", e vírgula\nsegundo trecho';
+    const csvRow = randomUUID();
+    const csvFixture = {
+      name: 'base-ficticia.csv',
+      mimeType: 'text/csv',
+      buffer: Buffer.from('# Zenith export\r\n## ' + csvTitle +
+        '\r\nid,order,Descrição\r\n' + csvRow + ',0,"' + csvValue.replaceAll('"', '""') + '"\r\n'),
+    };
+    const csvPreview = await previewImport(csvFixture);
+    assert.equal(csvPreview.counts.rows, 1);
+    assert.deepEqual(csvPreview.errors, []);
+    await confirmImport.waitFor();
+    const beforeConfirm = await request(api + '/export/json', { token: ownerToken });
+    assert.ok(!beforeConfirm.data.databases.some(database => database.title === csvTitle));
+    await page.getByRole('button', { name: 'Cancelar importação', exact: true }).click();
+    await confirmImport.waitFor({ state: 'hidden' });
+
+    async function importCsvFixture(file) {
+      const preview = await previewImport(file);
+      assert.equal(preview.counts.rows, 1);
+      assert.deepEqual(preview.errors, []);
+      const [importResponse] = await Promise.all([
+        page.waitForResponse(response => response.url() === api + '/export/import'),
+        confirmImport.click(),
+      ]);
+      assert.equal(importResponse.status(), 200);
+      const result = await importResponse.json();
+      assert.equal(result.success, true);
+      assert.equal(result.counts.rows, 1);
+      await page.getByText('Registros importados: 2.', { exact: true }).waitFor();
+    }
+    await importCsvFixture(csvFixture);
+    const [csvDownload] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('button', { name: /Exportar como CSV/ }).click(),
+    ]);
+    const csvStream = await csvDownload.createReadStream();
+    const csvChunks = [];
+    for await (const chunk of csvStream) csvChunks.push(chunk);
+    await importCsvFixture({ ...csvFixture, buffer: Buffer.concat(csvChunks) });
+    const { data: checkedData } = await request(api + '/export/json', { token: ownerToken });
+    const csvBase = checkedData.databases.find(database => database.title === csvTitle);
+    assert.equal(csvBase.rows.length, 1, 'Importar o CSV novamente deve manter uma linha');
+    const description = csvBase.properties.find(property => property.name === 'Descrição');
+    assert.equal(JSON.parse(csvBase.rows[0].values)[description.id], csvValue);
+    const signedOutToken = (await context.cookies()).find(cookie => cookie.name === 'zenith_access')?.value;
+    assert.ok(signedOutToken, 'O logout deve ser verificado com a sessão que estava ativa');
+    await page.getByRole('button', { name: 'Menu da conta' }).click();
+    await page.getByRole('button', { name: 'Sair', exact: true }).click();
+    await page.waitForURL(url => url.pathname === '/login/');
+    assert.equal((await context.cookies()).some(cookie => cookie.name === 'zenith_refresh'), false);
+    await request(api + '/auth/me', { token: signedOutToken, expected: 401 });
+    await page.goto(web + '/hoje/');
+    await page.waitForURL(url => url.pathname === '/login/');
+    const ownerSession = await request(auth + '/auth/login', { body: owner });
+    await request(api + '/auth/me', { token: ownerSession.accessToken });
+    await verifyPasswordRecovery(page, owner, ownerSession);
+    console.log('Cadastro com confirmação, reenvio e recuperação de senha validados pelo SMTP de teste.');
+    console.log('Jornada móvel validada: recarga com sessão, rotação, logout e rotina com isolamento.');
+  } finally {
+    await browser.close();
+  }
+}
+
+verify().catch(error => {
+  console.error(String(error.stack || error).replace(/#[a-f0-9-]{36}/gi, '#[token omitido]'));
+  process.exitCode = 1;
+});

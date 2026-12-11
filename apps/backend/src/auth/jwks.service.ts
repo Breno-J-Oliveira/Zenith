@@ -10,7 +10,7 @@
  *  - Em produção, JWKS URIs DEVEM ser HTTPS (validação automática)
  */
 
-import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as crypto from 'crypto';
 
@@ -43,12 +43,12 @@ export class JwksService implements OnModuleInit {
   private readonly logger = new Logger(JwksService.name);
   private cache: Map<string, string> = new Map(); // kid → PEM
   private lastFetch = 0;
+  private fetchingKeys?: Promise<void>;
   private readonly cacheTtlMs = 60 * 60 * 1000; // 1h
 
   private nexusAuthUrl: string = '';
   private jwksUri: string = '';
   private jwtIssuer: string = 'nexusauth';
-  private skipValidation: boolean = false;
 
   constructor(private readonly config: ConfigService) {}
 
@@ -58,15 +58,6 @@ export class JwksService implements OnModuleInit {
     ).replace(/\/$/, '');
     this.jwksUri = `${this.nexusAuthUrl}/.well-known/jwks.json`;
     this.jwtIssuer = this.config.get<string>('NEXUS_JWT_ISSUER') || 'nexusauth';
-    this.skipValidation = this.config.get<string>('NEXUS_AUTH_SKIP_VALIDATION') === 'true';
-
-    if (this.skipValidation) {
-      this.logger.warn(
-        '⚠️  NEXUS_AUTH_SKIP_VALIDATION=true — JWT validation DESATIVADA. ' +
-        'Apenas para desenvolvimento. NUNCA use em produção.',
-      );
-      return;
-    }
 
     // Pré-carrega as chaves em background — não bloqueia o startup
     this.refreshKeys().catch((err) => {
@@ -81,18 +72,6 @@ export class JwksService implements OnModuleInit {
    * Valida um JWT e retorna o payload. Lança erro se inválido.
    */
   async verifyToken(token: string): Promise<NexusJwtPayload> {
-    if (this.skipValidation) {
-      // Modo dev: extrai payload sem verificar assinatura
-      try {
-        const parts = token.split('.');
-        if (parts.length !== 3) throw new Error('Token malformado');
-        const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf-8'));
-        return payload as NexusJwtPayload;
-      } catch {
-        throw new Error('Token inválido (modo skip)');
-      }
-    }
-
     const parts = token.split('.');
     if (parts.length !== 3) throw new Error('JWT malformado');
     const headerB64 = parts[0];
@@ -118,8 +97,12 @@ export class JwksService implements OnModuleInit {
     if (payload.iss !== this.jwtIssuer) {
       throw new Error(`Issuer inválido: ${payload.iss}`);
     }
-    if (payload.exp * 1000 < Date.now()) {
+    if (!Number.isFinite(payload.exp) || payload.exp * 1000 <= Date.now()) {
       throw new Error('Token expirado');
+    }
+    if (typeof payload.sub !== 'string' || !payload.sub.trim() ||
+        typeof payload.email !== 'string' || !payload.email.trim()) {
+      throw new Error('Identidade ausente no token');
     }
     if (payload.type !== 'access' && payload.type !== 'impersonation') {
       throw new Error(`Tipo de token inválido: ${payload.type}`);
@@ -139,19 +122,28 @@ export class JwksService implements OnModuleInit {
     const now = Date.now();
     if (this.cache.size > 0 && now - this.lastFetch < this.cacheTtlMs) return;
 
-    const res = await fetch(this.jwksUri);
-    if (!res.ok) throw new Error(`JWKS fetch falhou: HTTP ${res.status}`);
-
-    const jwks: { keys: JwkKey[] } = await res.json();
-    this.cache.clear();
-
-    for (const key of jwks.keys) {
-      const pem = jwkToPem(key);
-      this.cache.set(key.kid, pem);
+    if (!this.fetchingKeys) {
+      this.fetchingKeys = this.fetchKeys().finally(() => {
+        this.fetchingKeys = undefined;
+      });
     }
+    await this.fetchingKeys;
+  }
 
-    this.lastFetch = now;
-    this.logger.log(`JWKS atualizado: ${this.cache.size} chave(s) carregada(s)`);
+  private async fetchKeys(): Promise<void> {
+    try {
+      const res = await fetch(this.jwksUri, { signal: AbortSignal.timeout(5000) });
+      if (!res.ok) throw new Error('Resposta inválida do JWKS');
+      const jwks: { keys: JwkKey[] } = await res.json();
+      const keys = new Map(jwks.keys.map(key => [key.kid, jwkToPem(key)]));
+      if (keys.size === 0) throw new Error('JWKS sem chaves');
+
+      this.cache = keys;
+      this.lastFetch = Date.now();
+      this.logger.log(`JWKS atualizado: ${keys.size} chave(s) carregada(s)`);
+    } catch {
+      throw new ServiceUnavailableException('Serviço de autenticação indisponível');
+    }
   }
 
   private async refreshKeys(): Promise<void> {

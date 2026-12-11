@@ -16,7 +16,7 @@
  *   NEXT_PUBLIC_NEXUS_AUTH_URL=http://localhost:3000   (URL do NexusAuth)
  *   NEXT_PUBLIC_API_URL=http://localhost:3002           (URL do Zenith backend)
  *
- * Tokens são guardados IN-MEMORY por defeito (mais seguro contra XSS).
+ * O refresh token fica em cookie HttpOnly. O access token usado pela API fica em memória.
  */
 
 import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
@@ -24,16 +24,14 @@ import { useRouter, usePathname } from 'next/navigation';
 import {
   NexusAuthClient,
   NexusUser,
-  AuthTokens,
   NexusAuthError,
 } from '@zenith/shared';
-import { loadTokens, saveTokens } from '@zenith/shared';
+import { saveTokens } from '@zenith/shared';
 
-const REFRESH_THRESHOLD_MS = 30 * 1000; // refresh 30s antes de expirar
+import { requestWebSession, type WebSession } from '@/lib/web-session';
 
 interface AuthState {
   user: NexusUser | null;
-  tokens: AuthTokens | null;
   isAuthenticated: boolean;
   loading: boolean;
   error: string | null;
@@ -41,7 +39,7 @@ interface AuthState {
 
 interface AuthContextValue extends AuthState {
   login: (email: string, password: string) => Promise<void>;
-  register: (email: string, password: string, name: string) => Promise<void>;
+  register: (email: string, password: string, name: string, captchaToken?: string) => Promise<void>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
   /** True se o backend tem o NexusAuth configurado e operacional */
@@ -55,18 +53,16 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 const NEXUS_AUTH_URL =
   (typeof process !== 'undefined' && process.env.NEXT_PUBLIC_NEXUS_AUTH_URL) ||
   'http://localhost:3000';
-const ZENITH_API_URL =
-  (typeof process !== 'undefined' && process.env.NEXT_PUBLIC_API_URL) ||
-  'http://localhost:3002';
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
+  const isPublicRoute = pathname === '/' ||
+    /^\/(login|register|forgot-password|reset-password|verify-email|resend-verification|auth\/callback)(\/|$)/.test(pathname ?? '');
   const clientRef = useRef<NexusAuthClient>(new NexusAuthClient({ baseUrl: NEXUS_AUTH_URL }));
 
   const [state, setState] = useState<AuthState>({
     user: null,
-    tokens: null,
     isAuthenticated: false,
     loading: true,
     error: null,
@@ -74,129 +70,50 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const [nexusHealthy, setNexusHealthy] = useState<boolean | null>(null);
 
-  // ─── Helpers internos ───────────────────────────────────────────
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
-  const loadTokensSafe = useCallback((): AuthTokens | null => {
-    try {
-      const raw = loadTokens();
-      return raw ? JSON.parse(raw) : null;
-    } catch {
-      return null;
-    }
+  const restoring = useRef(false);
+
+  const applySession = useCallback((session: WebSession | null) => {
+    clearTimeout(timer.current);
+    saveTokens(session ? JSON.stringify({ accessToken: session.accessToken }) : null);
+    setState({ user: session?.user ?? null, isAuthenticated: !!session, loading: false, error: null });
   }, []);
 
-  const saveTokensSafe = useCallback((tokens: AuthTokens | null) => {
-    saveTokens(tokens ? JSON.stringify(tokens) : null);
-  }, []);
-
-  const clearAuth = useCallback(() => {
-    saveTokensSafe(null);
-    setState({
-      user: null,
-      tokens: null,
-      isAuthenticated: false,
-      loading: false,
-      error: null,
-    });
-  }, [saveTokensSafe]);
-
-  /** Faz um GET ao Zenith com o Bearer token; devolve o user sincronizado */
-  const fetchZenithUser = useCallback(async (accessToken: string): Promise<NexusUser | null> => {
+  const refreshUser = useCallback(async function restore() {
+    if (restoring.current) return;
+    restoring.current = true;
+    clearTimeout(timer.current);
     try {
-      const res = await fetch(`${ZENITH_API_URL}/auth/me`, {
-        headers: { Authorization: `Bearer ${accessToken}` },
-      });
-      if (!res.ok) return null;
-      return await res.json();
+      const session = await requestWebSession({ action: 'restore' });
+      applySession(session);
+      if (session) timer.current = setTimeout(restore, 30_000);
     } catch {
-      return null;
+      setState(prev => ({ ...prev, loading: false, error: 'Não foi possível confirmar a sessão.' }));
+      timer.current = setTimeout(restore, 30_000);
+    } finally {
+      restoring.current = false;
     }
-  }, []);
+  }, [applySession]);
 
-  const refreshUser = useCallback(async () => {
-    const tokens = loadTokensSafe();
-    if (!tokens) return;
-
+  const login = useCallback(async (email: string, password: string) => {
+    setState(prev => ({ ...prev, loading: true, error: null }));
     try {
-      const user = await fetchZenithUser(tokens.accessToken);
-      if (user) {
-        setState((prev) => ({ ...prev, user, isAuthenticated: true, loading: false }));
-      } else {
-        clearAuth();
-      }
-    } catch {
-      clearAuth();
+      const session = await requestWebSession({ action: 'login', email, password });
+      applySession(session);
+      timer.current = setTimeout(refreshUser, 30_000);
+    } catch (error) {
+      setState(prev => ({ ...prev, loading: false, error: (error as Error).message }));
+      throw error;
     }
-  }, [loadTokensSafe, fetchZenithUser, clearAuth]);
-
-  // Agenda refresh automático do access token
-  const scheduleRefresh = useCallback(
-    (tokens: AuthTokens) => {
-      try {
-        const payload = JSON.parse(atob(tokens.accessToken.split('.')[1]));
-        const expMs = payload.exp * 1000;
-        const delay = expMs - Date.now() - REFRESH_THRESHOLD_MS;
-        if (delay <= 0) return;
-
-        const timeoutId = setTimeout(async () => {
-          try {
-            const newTokens = await clientRef.current.refresh(tokens.refreshToken);
-            saveTokensSafe(newTokens);
-            setState((prev) => ({ ...prev, tokens: newTokens }));
-            scheduleRefresh(newTokens);
-          } catch {
-            clearAuth();
-          }
-        }, delay);
-        return () => clearTimeout(timeoutId);
-      } catch {
-        // Token malformado
-      }
-    },
-    [saveTokensSafe, clearAuth],
-  );
-
-  // ─── Ações públicas ───────────────────────────────────────────
-
-  const login = useCallback(
-    async (email: string, password: string) => {
-      setState((prev) => ({ ...prev, loading: true, error: null }));
-      try {
-        const tokens = await clientRef.current.login({ email, password });
-        saveTokensSafe(tokens);
-        const user = await fetchZenithUser(tokens.accessToken);
-        setState({
-          user,
-          tokens,
-          isAuthenticated: true,
-          loading: false,
-          error: null,
-        });
-        scheduleRefresh(tokens);
-        router.push('/dashboard');
-      } catch (err) {
-        const message =
-          err instanceof NexusAuthError ? err.message : (err as Error)?.message || 'Login falhou';
-        setState({
-          user: null,
-          tokens: null,
-          isAuthenticated: false,
-          loading: false,
-          error: message,
-        });
-        throw err;
-      }
-    },
-    [fetchZenithUser, saveTokensSafe, scheduleRefresh, router],
-  );
+  }, [applySession, refreshUser]);
 
   const register = useCallback(
-    async (email: string, password: string, name: string) => {
+    async (email: string, password: string, name: string, captchaToken?: string) => {
       setState((prev) => ({ ...prev, loading: true, error: null }));
       try {
-        await clientRef.current.register({ email, password, name });
-        // Após registo, faz login automaticamente
-        await login(email, password);
+        await clientRef.current.register({ email, password, name, captchaToken });
+        setState(prev => ({ ...prev, loading: false }));
       } catch (err) {
         const message =
           err instanceof NexusAuthError ? err.message : (err as Error)?.message || 'Registo falhou';
@@ -204,21 +121,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         throw err;
       }
     },
-    [login],
+    [],
   );
 
   const logout = useCallback(async () => {
-    const tokens = loadTokensSafe();
-    if (tokens) {
-      try {
-        await clientRef.current.logout(tokens.refreshToken, tokens.accessToken);
-      } catch {
-        // Ignorar erros de logout
-      }
+    try {
+      await requestWebSession({ action: 'logout' });
+      applySession(null);
+      router.push('/login/');
+    } catch {
+      setState(prev => ({ ...prev, error: 'Não foi possível sair. Tente novamente.' }));
     }
-    clearAuth();
-    router.push('/login');
-  }, [loadTokensSafe, clearAuth, router]);
+  }, [applySession, router]);
 
   // ─── Efeitos ──────────────────────────────────────────────────
 
@@ -238,27 +152,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  // No mount, tenta restaurar sessão a partir dos tokens em memória
   useEffect(() => {
-    const tokens = loadTokensSafe();
-    if (!tokens) {
-      setState((prev) => ({ ...prev, loading: false }));
-      return;
-    }
-    refreshUser();
-    const cleanup = scheduleRefresh(tokens);
-    return cleanup;
-  }, [loadTokensSafe, refreshUser, scheduleRefresh]);
+    void refreshUser();
+    return () => clearTimeout(timer.current);
+  }, [refreshUser]);
 
   // Redireciona para /login se não autenticado e tentar aceder a rota protegida
   useEffect(() => {
-    if (state.loading) return;
-    const isAuthRoute = pathname?.startsWith('/login') || pathname?.startsWith('/register');
-    const isPublicRoute = pathname === '/';
-    if (!state.isAuthenticated && !isAuthRoute && !isPublicRoute) {
-      router.push('/login');
+    if (state.loading || state.error) return;
+    if (!state.isAuthenticated && !isPublicRoute) {
+      const next = window.location.pathname + window.location.search;
+      router.replace(`/login/?next=${encodeURIComponent(next)}`);
     }
-  }, [state.loading, state.isAuthenticated, pathname, router]);
+  }, [state.loading, state.isAuthenticated, isPublicRoute, state.error, pathname, router]);
 
   const value: AuthContextValue = {
     ...state,
@@ -270,7 +176,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     nexusAuthUrl: NEXUS_AUTH_URL,
   };
 
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+  return (
+    <AuthContext.Provider value={value}>
+      {state.isAuthenticated && state.error && <p role="alert">{state.error}</p>}
+      {isPublicRoute || state.isAuthenticated
+        ? <React.Fragment key={state.user?.id ?? 'public'}>{children}</React.Fragment>
+        : <p role="status" className="p-6">{state.error ?? 'Verificando sessão…'}</p>}
+    </AuthContext.Provider>
+  );
 }
 
 export function useAuth(): AuthContextValue {

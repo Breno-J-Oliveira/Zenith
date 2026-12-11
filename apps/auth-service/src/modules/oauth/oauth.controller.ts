@@ -3,13 +3,14 @@ import {
   Get,
   Req,
   Res,
-  UseGuards,
+  Inject,
   HttpException,
   HttpStatus,
   BadRequestException,
 } from '@nestjs/common';
 import { Request, Response } from 'express';
-import { AuthGuard } from '@nestjs/passport';
+import { UseLegacyOAuth } from './oauth-provider.guard';
+import { LEGACY_OAUTH_PROVIDERS, type OAuthProviders } from './oauth-providers';
 import { OAuthService } from './oauth.service';
 import { Public } from '../../common/decorators/public.decorator';
 import { RedisService } from '../../redis/redis.service';
@@ -19,16 +20,23 @@ export class OAuthController {
   constructor(
     private oauthService: OAuthService,
     private redisService: RedisService,
+    @Inject(LEGACY_OAUTH_PROVIDERS) private readonly providers: OAuthProviders,
   ) {}
 
   @Public()
+  @Get('oauth/providers')
+  availableProviders() {
+    return { google: Boolean(this.providers.google), github: Boolean(this.providers.github) };
+  }
+
+  @Public()
   @Get('google')
-  @UseGuards(AuthGuard('google'))
+  @UseLegacyOAuth('google')
   googleAuth() {}
 
   @Public()
   @Get('google/callback')
-  @UseGuards(AuthGuard('google'))
+  @UseLegacyOAuth('google')
   async googleCallback(@Req() req: Request, @Res() res: Response) {
     const ipAddress = req.ip || 'unknown';
     const key = `ratelimit:oauth:google:${ipAddress}`;
@@ -66,12 +74,12 @@ export class OAuthController {
 
   @Public()
   @Get('github')
-  @UseGuards(AuthGuard('github'))
+  @UseLegacyOAuth('github')
   githubAuth() {}
 
   @Public()
   @Get('github/callback')
-  @UseGuards(AuthGuard('github'))
+  @UseLegacyOAuth('github')
   async githubCallback(@Req() req: Request, @Res() res: Response) {
     const ipAddress = req.ip || 'unknown';
     const userAgent = req.headers['user-agent'] || 'Unknown';

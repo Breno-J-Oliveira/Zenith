@@ -1,7 +1,72 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ShellLayout } from '../../components/layout/ShellLayout';
+import { ApiRequestError, apiGet, apiPost } from '../../lib/api';
+
+type ExportFormat = 'json' | 'csv';
+
+interface ImportSummary {
+  success: boolean;
+  counts: Record<string, number>;
+  errors: string[];
+}
+
+interface ImportPreview {
+  format: ExportFormat;
+  counts: Record<string, number>;
+  ignored: string[];
+  errors: string[];
+}
+
+const importLabels: Record<string, string> = {
+  goals: 'Metas',
+  tasks: 'Tarefas',
+  routines: 'Rotinas',
+  appointments: 'Compromissos',
+  pages: 'Páginas',
+  databases: 'Bases de dados',
+  rows: 'Linhas',
+  blocks: 'Blocos de página',
+  pageBlocks: 'Blocos de imagem, referência ou formato incompatível',
+  notifications: 'Notificações',
+  chatThreads: 'Conversas',
+  chatMessages: 'Mensagens',
+  milestones: 'Marcos de metas',
+  pageLinks: 'Vínculos entre páginas',
+  taskDetails: 'Detalhes de tarefas',
+  routineDetails: 'Detalhes de rotinas',
+  other: 'Outros campos',
+};
+
+function importFileBody(file: File) {
+  const body = new FormData();
+  body.append('file', file);
+  return body;
+}
+
+function importErrorMessage(error: unknown, fallback: string) {
+  if (error instanceof ApiRequestError) {
+    if (error.status === 413) return 'Escolha um arquivo de até 20 MiB.';
+    if (error.status === 401) return 'Entre novamente para importar seus dados.';
+    if (error.status === 400) return 'Escolha um arquivo JSON ou CSV do Zenith.';
+  }
+  return fallback;
+}
+
+
+interface ImportFeedback {
+  kind: 'success' | 'warning' | 'error';
+  message: string;
+}
+
+const MAX_IMPORT_BYTES = 20 * 1024 * 1024;
+
+const feedbackClasses: Record<ImportFeedback['kind'], string> = {
+  success: 'bg-[var(--color-success-glow)] text-[var(--color-success)]',
+  warning: 'bg-[var(--color-surface-2)] text-[var(--color-warning)]',
+  error: 'bg-[var(--color-danger-glow)] text-[var(--color-danger)]',
+};
 
 export default function SettingsPage() {
   const [theme, setTheme] = useState('red');
@@ -17,6 +82,20 @@ export default function SettingsPage() {
   });
   const [language, setLanguage] = useState('pt-BR');
   const [timezone, setTimezone] = useState('America/Sao_Paulo');
+  const [importing, setImporting] = useState(false);
+  const [importResult, setImportResult] = useState<ImportFeedback | null>(null);
+  const [exporting, setExporting] = useState<ExportFormat | null>(null);
+  const [exportError, setExportError] = useState('');
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const importButtonRef = useRef<HTMLButtonElement>(null);
+  const previewRequest = useRef<AbortController | null>(null);
+  const [preview, setPreview] = useState<{ file: File; summary: ImportPreview | null } | null>(null);
+
+  useEffect(() => () => {
+    const controller = previewRequest.current;
+    previewRequest.current = null;
+    controller?.abort();
+  }, []);
 
   const handleThemeChange = (newTheme: string) => {
     setTheme(newTheme);
@@ -35,24 +114,103 @@ export default function SettingsPage() {
     { id: 'green', label: 'Green', color: '#00CC44', description: 'Crescimento e equilíbrio' },
   ];
 
-  const handleExportData = () => {
-    const data = {
-      name,
-      email,
-      theme,
-      language,
-      timezone,
-      notifications,
-      exportDate: new Date().toISOString(),
-    };
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `zenith-export-${new Date().toISOString().split('T')[0]}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+  const handleExport = async (format: ExportFormat) => {
+    setExportError('');
+    setExporting(format);
+    try {
+      const content = format === 'json'
+        ? JSON.stringify(await apiGet<unknown>('/export/json'), null, 2)
+        : await apiGet<string>('/export/csv', { headers: { Accept: 'text/csv' } });
+      const type = format === 'json' ? 'application/json' : 'text/csv';
+      const url = URL.createObjectURL(new Blob([content], { type }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `zenith-export-${new Date().toISOString().slice(0, 10)}.${format}`;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 0);
+    } catch (error) {
+      setExportError(error instanceof ApiRequestError && error.status === 401
+        ? 'Entre novamente para exportar seus dados.'
+        : 'Não foi possível exportar os dados. Tente novamente.');
+    } finally {
+      setExporting(null);
+    }
   };
+
+  const cancelImport = () => {
+    previewRequest.current?.abort();
+    previewRequest.current = null;
+    setPreview(null);
+  };
+
+  const handleFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.currentTarget.files?.[0];
+    if (!file || importing) return;
+    event.currentTarget.value = '';
+    cancelImport();
+    setImportResult(null);
+    if (file.size > MAX_IMPORT_BYTES) {
+      setImportResult({ kind: 'error', message: 'Escolha um arquivo de até 20 MiB.' });
+      return;
+    }
+
+    const controller = new AbortController();
+    previewRequest.current = controller;
+    setPreview({ file, summary: null });
+    try {
+      const summary = await apiPost<ImportPreview>('/export/import/preview', importFileBody(file), {
+        json: false,
+        signal: controller.signal,
+      });
+      if (previewRequest.current === controller) setPreview({ file, summary });
+    } catch (error) {
+      if (previewRequest.current !== controller) return;
+      setPreview(null);
+      setImportResult({
+        kind: 'error',
+        message: importErrorMessage(error, 'Não foi possível preparar a prévia. Tente novamente.'),
+      });
+    } finally {
+      if (previewRequest.current === controller) previewRequest.current = null;
+    }
+  };
+
+  const confirmImport = async () => {
+    if (importing || !preview?.summary || !canConfirmImport) return;
+    const { file } = preview;
+    cancelImport();
+    setImporting(true);
+    setImportResult(null);
+    try {
+      const result = await apiPost<ImportSummary>('/export/import', importFileBody(file), { json: false });
+      const imported = Object.values(result.counts).reduce((total, count) => total + count, 0);
+      if (!result.success) {
+        setImportResult({
+          kind: imported > 0 ? 'warning' : 'error',
+          message: imported > 0
+            ? `Importação parcial. Registros importados: ${imported}. Erros: ${result.errors.length}. Revise o arquivo antes de tentar novamente.`
+            : 'A importação falhou. Revise o formato e o conteúdo do arquivo.',
+        });
+      } else {
+        setImportResult({
+          kind: imported > 0 ? 'success' : 'warning',
+          message: imported > 0
+            ? `Registros importados: ${imported}.`
+            : 'Nenhum registro importado. Confira o conteúdo do arquivo.',
+        });
+      }
+    } catch (error) {
+      setImportResult({
+        kind: 'error',
+        message: importErrorMessage(error, 'Não foi possível importar os dados. Tente novamente.'),
+      });
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const previewCounts = Object.entries(preview?.summary?.counts ?? {}).filter(([, count]) => count > 0);
+  const canConfirmImport = !importing && preview?.summary?.errors.length === 0 && previewCounts.length > 0;
 
   return (
     <ShellLayout>
@@ -303,8 +461,9 @@ export default function SettingsPage() {
 
           <div className="space-y-3">
             <button
-              onClick={handleExportData}
-              className="w-full flex items-center justify-between p-4 rounded-lg bg-[var(--color-surface-2)]/30 border border-[var(--border-default)] hover:border-[var(--color-primary)]/50 transition-all group"
+              onClick={() => handleExport('json')}
+              disabled={exporting !== null}
+              className="w-full flex items-center justify-between p-4 rounded-lg bg-[var(--color-surface-2)]/30 border border-[var(--border-default)] hover:border-[var(--color-primary)]/50 transition-all group disabled:opacity-50"
             >
               <div className="flex items-center gap-3">
                 <div className="p-2 rounded-lg bg-[var(--color-surface-2)] group-hover:bg-[var(--color-primary-subtle)] transition-colors">
@@ -314,8 +473,10 @@ export default function SettingsPage() {
                   </svg>
                 </div>
                 <div className="text-left">
-                  <p className="text-sm font-medium text-[var(--color-text)]">Exportar dados</p>
-                  <p className="text-xs text-[var(--color-text-muted)]">Baixe seus dados em formato JSON</p>
+                  <p className="text-sm font-medium text-[var(--color-text)]">
+                    {exporting === 'json' ? 'Exportando...' : 'Exportar como JSON'}
+                  </p>
+                  <p className="text-xs text-[var(--color-text-muted)]">Baixe os dados da sua conta em um arquivo JSON</p>
                 </div>
               </div>
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-[var(--color-text-muted)] group-hover:text-[var(--color-primary)] transition-colors">
@@ -324,7 +485,34 @@ export default function SettingsPage() {
             </button>
 
             <button
-              className="w-full flex items-center justify-between p-4 rounded-lg bg-[var(--color-surface-2)]/30 border border-[var(--border-default)] hover:border-[var(--color-primary)]/50 transition-all group"
+              onClick={() => handleExport('csv')}
+              disabled={exporting !== null}
+              className="w-full flex items-center justify-between p-4 rounded-lg bg-[var(--color-surface-2)]/30 border border-[var(--border-default)] hover:border-[var(--color-primary)]/50 transition-all group disabled:opacity-50"
+            >
+              <div className="flex items-center gap-3">
+                <div className="p-2 rounded-lg bg-[var(--color-surface-2)] group-hover:bg-[var(--color-primary-subtle)] transition-colors">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                    <polyline points="14 2 14 8 20 8" />
+                  </svg>
+                </div>
+                <div className="text-left">
+                  <p className="text-sm font-medium text-[var(--color-text)]">
+                    {exporting === 'csv' ? 'Exportando...' : 'Exportar como CSV'}
+                  </p>
+                  <p className="text-xs text-[var(--color-text-muted)]">Baixe os dados tabulares das suas bases</p>
+                </div>
+              </div>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-[var(--color-text-muted)] group-hover:text-[var(--color-primary)] transition-colors">
+                <polyline points="9 18 15 12 9 6" />
+              </svg>
+            </button>
+
+            <button
+              ref={importButtonRef}
+              onClick={() => fileInputRef.current?.click()}
+              disabled={importing}
+              className="w-full flex items-center justify-between p-4 rounded-lg bg-[var(--color-surface-2)]/30 border border-[var(--border-default)] hover:border-[var(--color-primary)]/50 transition-all group disabled:opacity-50"
             >
               <div className="flex items-center gap-3">
                 <div className="p-2 rounded-lg bg-[var(--color-surface-2)] group-hover:bg-[var(--color-primary-subtle)] transition-colors">
@@ -335,15 +523,111 @@ export default function SettingsPage() {
                   </svg>
                 </div>
                 <div className="text-left">
-                  <p className="text-sm font-medium text-[var(--color-text)]">Importar dados</p>
-                  <p className="text-xs text-[var(--color-text-muted)]">Restaure dados de um backup</p>
+                  <p className="text-sm font-medium text-[var(--color-text)]">
+                    {importing ? 'Importando...' : 'Importar dados'}
+                  </p>
+                  <p className="text-xs text-[var(--color-text-muted)]">Revise os registros de um arquivo JSON ou CSV do Zenith de até 20 MiB</p>
                 </div>
               </div>
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-[var(--color-text-muted)] group-hover:text-[var(--color-primary)] transition-colors">
                 <polyline points="9 18 15 12 9 6" />
               </svg>
             </button>
+
+            {preview && (
+              <section
+                aria-labelledby="import-preview-heading"
+                className="space-y-3 rounded-lg border border-[var(--border-default)] p-4 text-sm"
+              >
+                <h3 id="import-preview-heading" className="font-medium text-[var(--color-text)]">
+                  Prévia da importação
+                </h3>
+                {preview.summary ? (
+                  <>
+                    <p role="status" className="break-all text-[var(--color-text-muted)]">
+                      {preview.file.name} ({preview.summary.format.toUpperCase()})
+                    </p>
+                    {previewCounts.length > 0 ? (
+                      <dl className="grid grid-cols-2 gap-2">
+                        {previewCounts.map(([key, count]) => (
+                          <div key={key} className="flex flex-wrap items-baseline gap-1.5">
+                            <dt className="text-[var(--color-text-muted)]">{importLabels[key] ?? key}</dt>
+                            <dd className="font-medium text-[var(--color-text)]">{count}</dd>
+                          </div>
+                        ))}
+                      </dl>
+                    ) : (
+                      <p>Nenhum registro importável foi identificado.</p>
+                    )}
+                    {preview.summary.ignored.length > 0 && (
+                      <div>
+                        <p className="font-medium">Ficam de fora da importação</p>
+                        <ul className="list-disc space-y-1 pl-5 text-[var(--color-text-muted)]">
+                          {preview.summary.ignored.map(key => <li key={key}>{importLabels[key] ?? key}</li>)}
+                        </ul>
+                      </div>
+                    )}
+                    {preview.summary.errors.length > 0 && (
+                      <div role="alert" className="text-[var(--color-danger)]">
+                        <p className="font-medium">Corrija o arquivo antes de importar</p>
+                        <ul className="list-disc space-y-1 pl-5">
+                          {preview.summary.errors.map((error, index) => <li key={index}>{error}</li>)}
+                        </ul>
+                      </div>
+                    )}
+                    {canConfirmImport && (
+                      <p className="text-[var(--color-text-muted)]">
+                        Registros correspondentes na sua conta podem ser atualizados.
+                      </p>
+                    )}
+                  </>
+                ) : (
+                  <p role="status">Analisando o arquivo…</p>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    className="btn btn-primary disabled:opacity-50"
+                    disabled={!canConfirmImport}
+                    onClick={confirmImport}
+                  >
+                    Confirmar importação
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => {
+                      cancelImport();
+                      importButtonRef.current?.focus();
+                    }}
+                  >
+                    Cancelar importação
+                  </button>
+                </div>
+              </section>
+            )}
+
+            {exportError && (
+              <p role="alert" className="text-sm text-[var(--color-danger)]">{exportError}</p>
+            )}
+            {importResult && (
+              <p
+                role={importResult.kind === 'success' ? 'status' : 'alert'}
+                className={`p-3 rounded-lg text-sm ${feedbackClasses[importResult.kind]}`}
+              >
+                {importResult.message}
+              </p>
+            )}
           </div>
+
+          {/* Hidden file input for import */}
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".json,.csv"
+            onChange={handleFileChange}
+            className="hidden"
+          />
         </div>
 
         {/* About */}
@@ -362,38 +646,23 @@ export default function SettingsPage() {
           <div className="space-y-3 text-sm">
             <div className="flex justify-between py-2 border-b border-[var(--border-subtle)]">
               <span className="text-[var(--color-text-dim)]">Versão</span>
-              <span className="text-[var(--color-text)] font-mono">0.8.0</span>
+              <span className="text-[var(--color-text)] font-mono">0.16.0</span>
             </div>
             <div className="flex justify-between py-2 border-b border-[var(--border-subtle)]">
               <span className="text-[var(--color-text-dim)]">Fase atual</span>
-              <span className="text-[var(--color-primary)] font-mono">Fase 8</span>
+              <span className="text-[var(--color-primary)] font-mono">Fase 16</span>
             </div>
             <div className="flex justify-between py-2 border-b border-[var(--border-subtle)]">
               <span className="text-[var(--color-text-dim)]">Backend</span>
               <span className="text-[var(--color-success)] font-mono">NestJS + Prisma</span>
             </div>
+            <div className="flex justify-between py-2 border-b border-[var(--border-subtle)]">
+              <span className="text-[var(--color-text-dim)]">IA</span>
+              <span className="text-[var(--color-primary)] font-mono">Gemini 2.5 Flash</span>
+            </div>
             <div className="flex justify-between py-2">
               <span className="text-[var(--color-text-dim)]">Frontend</span>
               <span className="text-[var(--color-success)] font-mono">Next.js 14</span>
-            </div>
-          </div>
-        </div>
-
-        {/* Info card */}
-        <div className="card p-4 border-[var(--border-subtle)] bg-[var(--color-surface-1)]/50">
-          <div className="flex items-start gap-3">
-            <div className="p-1.5 rounded-lg bg-[var(--color-info-glow)] text-[var(--color-info)] shrink-0">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-                <circle cx="12" cy="12" r="10" />
-                <line x1="12" y1="16" x2="12" y2="12" />
-                <line x1="12" y1="8" x2="12.01" y2="8" />
-              </svg>
-            </div>
-            <div>
-              <p className="text-sm text-[var(--color-text-secondary)]">
-                <strong className="text-[var(--color-text)]">Autenticação mockada</strong> — Esta é uma versão de desenvolvimento. 
-                A autenticação real será implementada na Fase 13 do roadmap.
-              </p>
             </div>
           </div>
         </div>
