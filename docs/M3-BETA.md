@@ -8,8 +8,19 @@ lint e build web. A jornada autenticada usa Chromium, banco descartável e duas
 contas fictícias no NexusAuth. Cobre login, perda de resposta na captura, nova
 tentativa sem duplicar, planejamento, conclusão, revisão, calendário,
 criação de página sem perder a sessão e isolamento entre
-contas. Use o hash do commit aprovado como referência. O uso diário e as
-verificações em staging têm registros próprios.
+contas. A revisão `df46ee9` também passou nas regressões de CSV com
+Prisma e SQLite e na reimportação em navegador. O teste cobre arquivos legados
+e preservação de linhas com vírgulas, aspas e quebras. A reimportação recusa
+arquivos com títulos de base duplicados. [Execução do candidato](https://github.com/Breno-J-Oliveira/Zenith/actions/runs/48802746256)
+
+| Etapa | Evidência para avançar |
+| --- | --- |
+| Piloto local | Diário de 14 dias, retorno espontâneo, esforço e abandonos comparados com a linha de base do M2. |
+| Candidato técnico | SHA identificado, CI aprovado e recuperação repetível em fixture descartável. |
+| Beta por convite | Piloto avaliado, staging autorizado e validado, recuperação medida, privacidade, contato e convites controlados. |
+
+A aprovação do CI registra a etapa técnica. Os resultados do piloto e o aceite
+de staging dependem dos ensaios próprios.
 
 ## Antes do primeiro convite
 
@@ -40,7 +51,7 @@ verificações em staging têm registros próprios.
   completa da web, por exemplo `https://beta.zenith.example`. Confirme o
   preflight da origem autorizada e a ausência de autorização para outra
   origem. As requisições privadas continuam exigindo sessão.
-- Verifique `/health` na API e no NexusAuth, `/ready` na API Zenith e um
+- Verifique `/health` e `/ready` na API Zenith, `/health/ready` no NexusAuth e um
   login de ponta a ponta. Registre o commit e a versão da migração no
   registro de passagem de versão.
 - Antes de liberar, preserve um backup cifrado do PostgreSQL do auth, um
@@ -54,6 +65,41 @@ verificações em staging têm registros próprios.
   ambiente deve restaurar a versão anterior do código quando compatível com
   o schema atual. Se houver dano nos dados, preserve o estado para diagnóstico
   e ensaie o retorno a um backup isolado antes de trocar a base em uso.
+
+## Ensaio de atualização e recuperação
+
+1. Em ambiente descartável, fixe o SHA anterior e crie uma fixture com duas
+   contas fictícias, tarefas de ambas e um arquivo privado. Registre IDs
+   técnicos, contagens por conta, migrações aplicadas e SHA-256 do arquivo.
+2. Gere o dump do PostgreSQL do NexusAuth com `pg_dump -Fc`, o snapshot online
+   do SQLite com a função de backup do SQLite e uma cópia dos uploads.
+   Restaure com `pg_restore` e os artefatos locais em instâncias isoladas.
+   Registre a referência segura das chaves de teste usadas pelo NexusAuth.
+3. Suba o candidato exato sobre a cópia restaurada. Confirme a prontidão,
+   execute `PRAGMA integrity_check` no SQLite, confira os registros com os
+   IDs de referência e repita login, leitura e captura com ambas as contas.
+   Compare o SHA-256 do upload e confirme que só a conta proprietária consegue
+   lê-lo. Se o Redis não foi restaurado, cheque o novo login das duas contas.
+4. Volte ao build anterior na cópia de ensaio, depois de confirmar que o
+   schema é compatível. Se a migração exigir restaurar os dados, ensaie com
+   outra cópia do snapshot e registre a janela de escritas a reconciliar.
+   Repita as verificações do passo anterior.
+5. Guarde o SHA anterior e o do candidato, migrações, resultados por etapa,
+   tempo do backup, duração da recuperação e idade do backup usado.
+   Aceite a recuperação quando os dados de referência estiverem íntegros,
+   não houver acesso cruzado e os tempos medidos respeitarem os limites
+   acordados para a beta.
+
+O CI executa um ensaio inicial de restauração dos bancos com a fixture da
+jornada autenticada. Restaura o PostgreSQL do NexusAuth em outro banco
+descartável e compara as contagens de contas e sessões. No SQLite, cria uma
+cópia consistente, verifica integridade e vínculos e compara as contagens de
+contas, tarefas e páginas. O log registra o tempo do ensaio.
+A próxima prioridade operacional é automatizar o ensaio de versão anterior
+e guardar os comprovantes por execução (Z-014, Z-015 e Z-089). Antes dos
+convites, repita os passos no staging autorizado com as configurações reais
+de TLS, SMTP e CAPTCHA. A evidência descartável abaixo serve de referência
+para esse ensaio.
 
 ## Entrega de links de conta
 
@@ -100,10 +146,11 @@ verificações em staging têm registros próprios.
   contêiner Linux.
 - No candidato com Next.js 16, a auditoria da árvore de produção caiu
   de 25 para 12 alertas altos e de 39 para 5 moderados, com zero críticos.
-  O CLI do shadcn, pacotes do Tiptap e o Nodemailer saíram da árvore por
-  falta de uso no código. Os lockfiles passaram a usar `ip-address` 10.7.6
-  e `source-map-js` 1.2.4 onde aplicável. A instalação isolada do NexusAuth
-  registrou zero críticos, 9 altos e 4 moderados.
+  O CLI do shadcn e pacotes do Tiptap saíram da árvore por falta de uso.
+  Os lockfiles passaram a usar `ip-address` 10.7.6 e `source-map-js` 1.2.4
+  onde aplicável. Na mesma auditoria, a instalação isolada do NexusAuth
+  registrou zero críticos, 9 altos e 4 moderados. Esses números antecedem
+  a integração do Nodemailer 10.6.1 para os e-mails de conta.
 - Rode `npm audit --omit=dev` no workspace e na raiz isolada do NexusAuth
   antes de liberar uma versão. Avalie os alertas restantes conforme os
   caminhos usados em produção. Antes dos convites, faça os mesmos fluxos

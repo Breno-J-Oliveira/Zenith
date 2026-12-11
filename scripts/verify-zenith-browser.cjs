@@ -355,12 +355,19 @@ async function verify() {
       mimeType: 'application/json',
       buffer: Buffer.from('{'),
     };
-    const [imported] = await Promise.all([
-      page.waitForResponse(response => response.url() === api + '/export/import'),
-      page.locator('input[type=file]').setInputFiles(malformed),
-    ]);
-    assert.equal(imported.status(), 200);
-    await page.getByText('A importação falhou.', { exact: false }).waitFor();
+    const confirmImport = page.getByRole('button', { name: 'Confirmar importação', exact: true });
+    async function previewImport(file) {
+      const [response] = await Promise.all([
+        page.waitForResponse(response => response.url() === api + '/export/import/preview'),
+        page.locator('input[type=file]').setInputFiles(file),
+      ]);
+      assert.equal(response.status(), 200);
+      return response.json();
+    }
+    const rejectedPreview = await previewImport(malformed);
+    assert.ok(rejectedPreview.errors.length > 0);
+    await page.getByText(rejectedPreview.errors[0], { exact: true }).waitFor();
+    assert.equal(await confirmImport.isVisible() && await confirmImport.isEnabled(), false);
     await page.locator('input[type=file]').setInputFiles({
       ...malformed,
       buffer: Buffer.alloc(20 * 1024 * 1024 + 1),
@@ -375,10 +382,22 @@ async function verify() {
       buffer: Buffer.from('# Zenith export\r\n## ' + csvTitle +
         '\r\nid,order,Descrição\r\n' + csvRow + ',0,"' + csvValue.replaceAll('"', '""') + '"\r\n'),
     };
+    const csvPreview = await previewImport(csvFixture);
+    assert.equal(csvPreview.counts.rows, 1);
+    assert.deepEqual(csvPreview.errors, []);
+    await confirmImport.waitFor();
+    const beforeConfirm = await request(api + '/export/json', { token: ownerToken });
+    assert.ok(!beforeConfirm.data.databases.some(database => database.title === csvTitle));
+    await page.getByRole('button', { name: 'Cancelar importação', exact: true }).click();
+    await confirmImport.waitFor({ state: 'hidden' });
+
     async function importCsvFixture(file) {
+      const preview = await previewImport(file);
+      assert.equal(preview.counts.rows, 1);
+      assert.deepEqual(preview.errors, []);
       const [importResponse] = await Promise.all([
         page.waitForResponse(response => response.url() === api + '/export/import'),
-        page.locator('input[type=file]').setInputFiles(file),
+        confirmImport.click(),
       ]);
       assert.equal(importResponse.status(), 200);
       const result = await importResponse.json();

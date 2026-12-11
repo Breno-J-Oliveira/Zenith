@@ -9,6 +9,22 @@ import { ExportService } from './export.service';
 import { ImportService } from './import.service';
 
 const MAX_IMPORT_BYTES = 20 * 1024 * 1024;
+const importUploadOptions = { limits: { fileSize: MAX_IMPORT_BYTES + 1 } };
+
+interface ImportUpload {
+  buffer: Buffer;
+  originalname: string;
+  mimetype: string;
+  size: number;
+}
+
+function requireImportUpload(file: ImportUpload | undefined): ImportUpload {
+  if (!file) throw new BadRequestException('Arquivo não enviado (campo "file" obrigatório)');
+  if (file.size > MAX_IMPORT_BYTES) {
+    throw new PayloadTooLargeException('O arquivo excede o limite de 20 MB');
+  }
+  return file;
+}
 
 @Controller('export')
 export class ExportController {
@@ -56,23 +72,22 @@ export class ExportController {
    * POST /export/import — recebe arquivo JSON ou CSV (multipart/form-data, campo "file")
    * e importa os dados no banco.
    */
+  @Post('import/preview')
+  @UseInterceptors(FileInterceptor('file', importUploadOptions))
+  @HttpCode(HttpStatus.OK)
+  previewImport(@UploadedFile() file?: ImportUpload) {
+    const upload = requireImportUpload(file);
+    return this.importService.previewFile(upload.buffer, upload.originalname, upload.mimetype);
+  }
+
   @Post('import')
-  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_IMPORT_BYTES + 1 } }))
+  @UseInterceptors(FileInterceptor('file', importUploadOptions))
   @HttpCode(HttpStatus.OK)
   async importFile(
     @CurrentUser() user: ZenithUser,
-    @UploadedFile() file: any,
+    @UploadedFile() file?: ImportUpload,
   ) {
-    if (!file) throw new BadRequestException('Arquivo não enviado (campo "file" obrigatório)');
-    if (file.size > MAX_IMPORT_BYTES) {
-      throw new PayloadTooLargeException('O arquivo excede o limite de 20 MB');
-    }
-    const result = await this.importService.importFile(
-      user.id,
-      file.buffer,
-      file.originalname,
-      file.mimetype,
-    );
-    return result;
+    const upload = requireImportUpload(file);
+    return this.importService.importFile(user.id, upload.buffer, upload.originalname, upload.mimetype);
   }
 }

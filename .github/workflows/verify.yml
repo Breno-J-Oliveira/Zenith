@@ -126,3 +126,4 @@ jobs:
           fi
           "${compose[@]}" exec -T api node - < scripts/verify-nexus-captcha.cjs
           NODE_PATH="$RUNNER_TEMP/zenith-browser/node_modules" node scripts/verify-zenith-browser.cjs
+          bash scripts/verify-zenith-fixture-restore.sh

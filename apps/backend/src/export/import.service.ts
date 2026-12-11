@@ -3,6 +3,28 @@ import { Prisma } from '@prisma/client';
 import { Injectable, Logger, BadRequestException } from '@nestjs/common';
 import { PrismaService, MOCK_USER_ID } from '../prisma.service';
 import { CsvSection, parseZenithCsv } from './zenith-csv';
+import { JsonImportData, planJsonImport } from './zenith-json-import';
+
+type ImportFormat = 'json' | 'csv';
+
+export interface ImportPreview {
+  format: ImportFormat;
+  counts: Record<string, number>;
+  ignored: string[];
+  errors: string[];
+}
+
+function detectImportFormat(originalName: string, mimeType: string): ImportFormat {
+  const filename = originalName.toLowerCase();
+  if (filename.endsWith('.json') || mimeType === 'application/json') return 'json';
+  if (filename.endsWith('.csv') || mimeType === 'text/csv') return 'csv';
+  throw new BadRequestException('Use .json ou .csv');
+}
+
+function csvRowOrder(value: string): number | undefined {
+  const order = Number(value);
+  if (Number.isInteger(order) && order >= -2147483648 && order <= 2147483647) return order;
+}
 
 class CsvIncompatibleCellError extends Error {}
 
@@ -29,6 +51,29 @@ export class ImportService {
   private readonly logger = new Logger(ImportService.name);
   constructor(private readonly prisma: PrismaService) {}
 
+  previewFile(buffer: Buffer, originalName: string, mimeType: string): ImportPreview {
+    const format = detectImportFormat(originalName, mimeType);
+    if (format === 'json') {
+      const { counts, ignored, errors } = planJsonImport(buffer);
+      return { format, counts, ignored, errors };
+    }
+
+    try {
+      const sections = parseZenithCsv(buffer.toString('utf8'));
+      const errors = sections.some(section => section.rows.some(([, order]) => csvRowOrder(order) === undefined))
+        ? ['Uma seção contém ordem de linha inválida.']
+        : [];
+      return {
+        format,
+        counts: { databases: sections.length, rows: sections.reduce((sum, section) => sum + section.rows.length, 0) },
+        ignored: [],
+        errors,
+      };
+    } catch (error) {
+      return { format, counts: {}, ignored: [], errors: [error instanceof Error ? error.message : 'Formato CSV inválido.'] };
+    }
+  }
+
   async importFile(
     userId: string = MOCK_USER_ID,
     buffer: Buffer,
@@ -37,22 +82,18 @@ export class ImportService {
   ): Promise<{ success: boolean; counts: Record<string, number>; errors: string[] }> {
     const errors: string[] = [];
     const counts: Record<string, number> = {};
-    if (originalName.endsWith('.json') || mimeType === 'application/json') {
-      await this.importJson(userId, buffer, counts, errors);
-    } else if (originalName.endsWith('.csv') || mimeType === 'text/csv') {
-      await this.importCsv(userId, buffer, counts, errors);
+    if (detectImportFormat(originalName, mimeType) === 'json') {
+      const plan = planJsonImport(buffer);
+      if (plan.errors.length) return { success: false, counts, errors: plan.errors };
+      await this.importJson(userId, plan.data, counts, errors);
     } else {
-      throw new BadRequestException('Use .json ou .csv');
+      await this.importCsv(userId, buffer, counts, errors);
     }
     return { success: errors.length === 0, counts, errors };
   }
 
-  private async importJson(userId: string, buffer: Buffer, counts: Record<string, number>, errors: string[]) {
-    let payload: any;
-    try { payload = JSON.parse(buffer.toString('utf8')); }
-    catch (e: any) { errors.push(`JSON inválido: ${e.message}`); return; }
-    if (!payload.data) { errors.push('JSON sem campo "data"'); return; }
-    for (const g of payload.data.goals || []) {
+  private async importJson(userId: string, data: JsonImportData, counts: Record<string, number>, errors: string[]) {
+    for (const g of data.goals || []) {
       try {
         await this.prisma.goal.upsert({
           where: { id: g.id, userId },
@@ -62,7 +103,7 @@ export class ImportService {
         counts.goals = (counts.goals || 0) + 1;
       } catch (e: any) { errors.push(`goal ${g.id}: ${e.message}`); }
     }
-    for (const t of payload.data.tasks || []) {
+    for (const t of data.tasks || []) {
       try {
         if (t.goalId && !await this.prisma.goal.findUnique({
           where: { id: t.goalId, userId },
@@ -79,7 +120,7 @@ export class ImportService {
         counts.tasks = (counts.tasks || 0) + 1;
       } catch (e: any) { errors.push(`task ${t.id}: ${e.message}`); }
     }
-    for (const r of payload.data.routines || []) {
+    for (const r of data.routines || []) {
       try {
         await this.prisma.routine.upsert({
           where: { id: r.id, userId },
@@ -89,7 +130,7 @@ export class ImportService {
         counts.routines = (counts.routines || 0) + 1;
       } catch (e: any) { errors.push(`routine ${r.id}: ${e.message}`); }
     }
-    for (const a of payload.data.appointments || []) {
+    for (const a of data.appointments || []) {
       try {
         await this.prisma.appointment.upsert({
           where: { id: a.id, userId },
@@ -99,7 +140,7 @@ export class ImportService {
         counts.appointments = (counts.appointments || 0) + 1;
       } catch (e: any) { errors.push(`appointment ${a.id}: ${e.message}`); }
     }
-    for (const p of payload.data.pages || []) {
+    for (const p of data.pages || []) {
       try {
         await this.prisma.page.upsert({
           where: { id: p.id, userId },
@@ -165,8 +206,8 @@ export class ImportService {
     }
 
     for (const [sourceId, rawOrder, ...cells] of rows) {
-      const order = Number(rawOrder);
-      if (!Number.isInteger(order) || order < -2147483648 || order > 2147483647) {
+      const order = csvRowOrder(rawOrder);
+      if (order === undefined) {
         throw new Error('Ordem inválida.');
       }
 

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ShellLayout } from '../../components/layout/ShellLayout';
 import { ApiRequestError, apiGet, apiPost } from '../../lib/api';
 
@@ -11,6 +11,47 @@ interface ImportSummary {
   counts: Record<string, number>;
   errors: string[];
 }
+
+interface ImportPreview {
+  format: ExportFormat;
+  counts: Record<string, number>;
+  ignored: string[];
+  errors: string[];
+}
+
+const importLabels: Record<string, string> = {
+  goals: 'Metas',
+  tasks: 'Tarefas',
+  routines: 'Rotinas',
+  appointments: 'Compromissos',
+  pages: 'Páginas',
+  databases: 'Bases de dados',
+  rows: 'Linhas',
+  notifications: 'Notificações',
+  chatThreads: 'Conversas',
+  chatMessages: 'Mensagens',
+  milestones: 'Marcos de metas',
+  pageLinks: 'Vínculos entre páginas',
+  taskDetails: 'Detalhes de tarefas',
+  routineDetails: 'Detalhes de rotinas',
+  other: 'Outros campos',
+};
+
+function importFileBody(file: File) {
+  const body = new FormData();
+  body.append('file', file);
+  return body;
+}
+
+function importErrorMessage(error: unknown, fallback: string) {
+  if (error instanceof ApiRequestError) {
+    if (error.status === 413) return 'Escolha um arquivo de até 20 MiB.';
+    if (error.status === 401) return 'Entre novamente para importar seus dados.';
+    if (error.status === 400) return 'Escolha um arquivo JSON ou CSV do Zenith.';
+  }
+  return fallback;
+}
+
 
 interface ImportFeedback {
   kind: 'success' | 'warning' | 'error';
@@ -44,6 +85,15 @@ export default function SettingsPage() {
   const [exporting, setExporting] = useState<ExportFormat | null>(null);
   const [exportError, setExportError] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const importButtonRef = useRef<HTMLButtonElement>(null);
+  const previewRequest = useRef<AbortController | null>(null);
+  const [preview, setPreview] = useState<{ file: File; summary: ImportPreview | null } | null>(null);
+
+  useEffect(() => () => {
+    const controller = previewRequest.current;
+    previewRequest.current = null;
+    controller?.abort();
+  }, []);
 
   const handleThemeChange = (newTheme: string) => {
     setTheme(newTheme);
@@ -85,21 +135,52 @@ export default function SettingsPage() {
     }
   };
 
+  const cancelImport = () => {
+    previewRequest.current?.abort();
+    previewRequest.current = null;
+    setPreview(null);
+  };
+
   const handleFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.currentTarget.files?.[0];
-    if (!file) return;
+    if (!file || importing) return;
     event.currentTarget.value = '';
+    cancelImport();
+    setImportResult(null);
     if (file.size > MAX_IMPORT_BYTES) {
       setImportResult({ kind: 'error', message: 'Escolha um arquivo de até 20 MiB.' });
       return;
     }
 
+    const controller = new AbortController();
+    previewRequest.current = controller;
+    setPreview({ file, summary: null });
+    try {
+      const summary = await apiPost<ImportPreview>('/export/import/preview', importFileBody(file), {
+        json: false,
+        signal: controller.signal,
+      });
+      if (previewRequest.current === controller) setPreview({ file, summary });
+    } catch (error) {
+      if (previewRequest.current !== controller) return;
+      setPreview(null);
+      setImportResult({
+        kind: 'error',
+        message: importErrorMessage(error, 'Não foi possível preparar a prévia. Tente novamente.'),
+      });
+    } finally {
+      if (previewRequest.current === controller) previewRequest.current = null;
+    }
+  };
+
+  const confirmImport = async () => {
+    if (importing || !preview?.summary || !canConfirmImport) return;
+    const { file } = preview;
+    cancelImport();
     setImporting(true);
     setImportResult(null);
     try {
-      const formData = new FormData();
-      formData.append('file', file);
-      const result = await apiPost<ImportSummary>('/export/import', formData, { json: false });
+      const result = await apiPost<ImportSummary>('/export/import', importFileBody(file), { json: false });
       const imported = Object.values(result.counts).reduce((total, count) => total + count, 0);
       if (!result.success) {
         setImportResult({
@@ -117,19 +198,17 @@ export default function SettingsPage() {
         });
       }
     } catch (error) {
-      let message = 'Não foi possível importar os dados. Tente novamente.';
-      if (error instanceof ApiRequestError && error.status === 413) {
-        message = 'Escolha um arquivo de até 20 MiB.';
-      } else if (error instanceof ApiRequestError && error.status === 401) {
-        message = 'Entre novamente para importar seus dados.';
-      } else if (error instanceof ApiRequestError && error.status === 400) {
-        message = 'Escolha um arquivo JSON ou CSV do Zenith.';
-      }
-      setImportResult({ kind: 'error', message });
+      setImportResult({
+        kind: 'error',
+        message: importErrorMessage(error, 'Não foi possível importar os dados. Tente novamente.'),
+      });
     } finally {
       setImporting(false);
     }
   };
+
+  const previewCounts = Object.entries(preview?.summary?.counts ?? {}).filter(([, count]) => count > 0);
+  const canConfirmImport = !importing && preview?.summary?.errors.length === 0 && previewCounts.length > 0;
 
   return (
     <ShellLayout>
@@ -428,6 +507,7 @@ export default function SettingsPage() {
             </button>
 
             <button
+              ref={importButtonRef}
               onClick={() => fileInputRef.current?.click()}
               disabled={importing}
               className="w-full flex items-center justify-between p-4 rounded-lg bg-[var(--color-surface-2)]/30 border border-[var(--border-default)] hover:border-[var(--color-primary)]/50 transition-all group disabled:opacity-50"
@@ -444,13 +524,86 @@ export default function SettingsPage() {
                   <p className="text-sm font-medium text-[var(--color-text)]">
                     {importing ? 'Importando...' : 'Importar dados'}
                   </p>
-                  <p className="text-xs text-[var(--color-text-muted)]">Importe registros de um arquivo JSON ou CSV do Zenith de até 20 MiB</p>
+                  <p className="text-xs text-[var(--color-text-muted)]">Revise os registros de um arquivo JSON ou CSV do Zenith de até 20 MiB</p>
                 </div>
               </div>
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-[var(--color-text-muted)] group-hover:text-[var(--color-primary)] transition-colors">
                 <polyline points="9 18 15 12 9 6" />
               </svg>
             </button>
+
+            {preview && (
+              <section
+                aria-labelledby="import-preview-heading"
+                className="space-y-3 rounded-lg border border-[var(--border-default)] p-4 text-sm"
+              >
+                <h3 id="import-preview-heading" className="font-medium text-[var(--color-text)]">
+                  Prévia da importação
+                </h3>
+                {preview.summary ? (
+                  <>
+                    <p role="status" className="break-all text-[var(--color-text-muted)]">
+                      {preview.file.name} ({preview.summary.format.toUpperCase()})
+                    </p>
+                    {previewCounts.length > 0 ? (
+                      <dl className="grid grid-cols-2 gap-2">
+                        {previewCounts.map(([key, count]) => (
+                          <div key={key} className="flex flex-wrap items-baseline gap-1.5">
+                            <dt className="text-[var(--color-text-muted)]">{importLabels[key] ?? key}</dt>
+                            <dd className="font-medium text-[var(--color-text)]">{count}</dd>
+                          </div>
+                        ))}
+                      </dl>
+                    ) : (
+                      <p>Nenhum registro importável foi identificado.</p>
+                    )}
+                    {preview.summary.ignored.length > 0 && (
+                      <div>
+                        <p className="font-medium">Ficam de fora da importação</p>
+                        <ul className="list-disc space-y-1 pl-5 text-[var(--color-text-muted)]">
+                          {preview.summary.ignored.map(key => <li key={key}>{importLabels[key] ?? key}</li>)}
+                        </ul>
+                      </div>
+                    )}
+                    {preview.summary.errors.length > 0 && (
+                      <div role="alert" className="text-[var(--color-danger)]">
+                        <p className="font-medium">Corrija o arquivo antes de importar</p>
+                        <ul className="list-disc space-y-1 pl-5">
+                          {preview.summary.errors.map((error, index) => <li key={index}>{error}</li>)}
+                        </ul>
+                      </div>
+                    )}
+                    {canConfirmImport && (
+                      <p className="text-[var(--color-text-muted)]">
+                        Registros correspondentes na sua conta podem ser atualizados.
+                      </p>
+                    )}
+                  </>
+                ) : (
+                  <p role="status">Analisando o arquivo…</p>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    className="btn btn-primary disabled:opacity-50"
+                    disabled={!canConfirmImport}
+                    onClick={confirmImport}
+                  >
+                    Confirmar importação
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => {
+                      cancelImport();
+                      importButtonRef.current?.focus();
+                    }}
+                  >
+                    Cancelar importação
+                  </button>
+                </div>
+              </section>
+            )}
 
             {exportError && (
               <p role="alert" className="text-sm text-[var(--color-danger)]">{exportError}</p>
