@@ -1,21 +1,19 @@
 'use client';
 
 // Necessário para export estático — useSearchParams precisa de Suspense boundary
-import { FileText } from 'lucide-react';
-import { Suspense } from 'react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { FileText, FolderInput } from 'lucide-react';
+import { Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { ShellLayout } from '../../components/layout/ShellLayout';
 import Link from 'next/link';
-import { apiGet, apiPost } from '@/lib/api';
+import { apiGet, apiPatch, apiPost } from '@/lib/api';
 
 interface PageItem {
   id: string;
   title: string;
   parentId: string | null;
   icon: string | null;
-  children: string[];
-  blocks: any[];
+  blocks: unknown[];
   createdAt: string;
   updatedAt: string;
 }
@@ -28,6 +26,48 @@ function PaginasPageContent() {
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState('');
   const creatingPage = useRef(false);
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const [movingPage, setMovingPage] = useState<PageItem | null>(null);
+  const [moveNotice, setMoveNotice] = useState('');
+  const focusPage = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (focusPage.current && !movingPage) {
+      document.getElementById(moveButtonId(focusPage.current))?.focus();
+      focusPage.current = null;
+    }
+  }, [movingPage]);
+
+  function toggleExpanded(id: string) {
+    setExpanded(current => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function openMove(page: PageItem) {
+    setMoveNotice('');
+    setMovingPage(page);
+  }
+
+  function closeMove(id: string) {
+    focusPage.current = id;
+    setMovingPage(null);
+  }
+
+  async function movePage(page: PageItem, parentId: string | null) {
+    const updated = await apiPatch<PageItem>('/pages/' + encodeURIComponent(page.id), { parentId });
+    setPages(current => current.map(item => item.id === updated.id ? updated : item));
+    if (updated.parentId) {
+      const byId = new Map(pages.map(item => [item.id, item]));
+      const path = [updated.parentId, ...ancestorIds(byId, updated.parentId)];
+      setExpanded(current => new Set([...current, ...path]));
+    }
+    closeMove(updated.id);
+    setMoveNotice('Página movida.');
+  }
 
   const createPage = useCallback(async () => {
     if (creatingPage.current) return;
@@ -52,7 +92,7 @@ function PaginasPageContent() {
   }, [createFromShortcut, createPage]);
 
   const fetchPages = () => {
-    apiGet<any[]>('/pages')
+    apiGet<PageItem[]>('/pages')
       .then(data => { setPages(Array.isArray(data) ? data : []); setLoading(false); })
       .catch(() => setLoading(false));
   };
@@ -97,6 +137,10 @@ function PaginasPageContent() {
         </div>
         {createError && <p className="mb-4 text-sm text-[var(--color-danger)]" role="alert">{createError}</p>}
 
+        <p role="status" className={moveNotice ? 'mb-4 text-sm text-[var(--color-success)]' : 'sr-only'}>
+          {moveNotice}
+        </p>
+
         {/* Content */}
         {loading ? (
           <div className="flex flex-col items-center justify-center py-16">
@@ -118,12 +162,28 @@ function PaginasPageContent() {
           <div className="card p-4 hud-border">
             <div className="space-y-1">
               {rootPages.map(page => (
-                <PageRow key={page.id} page={page} allPages={pages} depth={0} />
+                <PageRow
+                  key={page.id}
+                  page={page}
+                  allPages={pages}
+                  depth={0}
+                  expanded={expanded}
+                  onToggle={toggleExpanded}
+                  onMove={openMove}
+                />
               ))}
             </div>
           </div>
         )}
       </div>
+      {movingPage && (
+        <MovePageDialog
+          page={movingPage}
+          pages={pages}
+          onMove={parentId => movePage(movingPage, parentId)}
+          onCancel={() => closeMove(movingPage.id)}
+        />
+      )}
     </ShellLayout>
   );
 }
@@ -136,19 +196,31 @@ export default function PaginasPage() {
   );
 }
 
-function PageRow({ page, allPages, depth }: { page: PageItem; allPages: PageItem[]; depth: number }) {
-  const [expanded, setExpanded] = useState(false);
+interface PageRowProps {
+  page: PageItem;
+  allPages: PageItem[];
+  depth: number;
+  expanded: Set<string>;
+  onToggle: (id: string) => void;
+  onMove: (page: PageItem) => void;
+}
+
+function PageRow({ page, allPages, depth, expanded, onToggle, onMove }: PageRowProps) {
+  const isExpanded = expanded.has(page.id);
   const children = allPages.filter(p => p.parentId === page.id);
 
   return (
     <div>
       <div
         className="flex items-center gap-3 py-2.5 px-3 rounded-lg hover:bg-[var(--color-surface-2)]/50 transition-all duration-200 group"
-        style={{ paddingLeft: `${depth * 24 + 12}px` }}
+        style={{ paddingLeft: `${Math.min(depth, 4) * 12 + 12}px` }}
       >
         {children.length > 0 ? (
           <button
-            onClick={() => setExpanded(!expanded)}
+            type="button"
+            onClick={() => onToggle(page.id)}
+            aria-expanded={isExpanded}
+            aria-label={isExpanded ? 'Recolher subpáginas de ' + page.title : 'Expandir subpáginas de ' + page.title}
             className="w-5 h-5 flex items-center justify-center rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-2)] transition-all"
           >
             <svg
@@ -158,7 +230,7 @@ function PageRow({ page, allPages, depth }: { page: PageItem; allPages: PageItem
               fill="none"
               stroke="currentColor"
               strokeWidth="2"
-              className={`transition-transform duration-200 ${expanded ? 'rotate-90' : ''}`}
+              className={`transition-transform duration-200 ${isExpanded ? 'rotate-90' : ''}`}
             >
               <polyline points="9 18 15 12 9 6" />
             </svg>
@@ -169,21 +241,152 @@ function PageRow({ page, allPages, depth }: { page: PageItem; allPages: PageItem
         <span className="text-base">{page.icon || (<FileText aria-hidden="true" className="h-4 w-4 text-[var(--color-primary)]" />)}</span>
         <Link
           href={`/paginas/${page.id}`}
-          className="text-sm text-[var(--color-text-secondary)] hover:text-[var(--color-primary)] transition-colors flex-1 font-medium"
+          className="text-sm text-[var(--color-text-secondary)] hover:text-[var(--color-primary)] transition-colors min-w-0 break-words flex-1 font-medium"
         >
           {page.title}
         </Link>
-        <span className="font-mono text-[10px] text-[var(--color-text-muted)] opacity-0 group-hover:opacity-100 transition-opacity">
+        <span className="hidden sm:inline shrink-0 font-mono text-[10px] text-[var(--color-text-muted)]">
           {page.blocks.length} blocos
         </span>
+        <button
+          id={moveButtonId(page.id)}
+          type="button"
+          onClick={() => onMove(page)}
+          aria-label={'Mover página: ' + page.title}
+          className="btn btn-ghost min-h-11 min-w-11 shrink-0 justify-center px-2 text-xs"
+        >
+          <FolderInput aria-hidden="true" size={16} />
+          <span className="hidden sm:inline">Mover</span>
+        </button>
       </div>
-      {expanded && children.length > 0 && (
+      {isExpanded && children.length > 0 && (
         <div className="animate-fade-in">
           {children.map(child => (
-            <PageRow key={child.id} page={child} allPages={allPages} depth={depth + 1} />
+            <PageRow
+              key={child.id}
+              page={child}
+              allPages={allPages}
+              depth={depth + 1}
+              expanded={expanded}
+              onToggle={onToggle}
+              onMove={onMove}
+            />
           ))}
         </div>
       )}
     </div>
+  );
+}
+
+
+function moveButtonId(id: string) {
+  return 'move-page-' + id;
+}
+
+function ancestorIds(byId: Map<string, PageItem>, id: string): string[] {
+  const visited = new Set([id]);
+  const ancestors: string[] = [];
+  let parentId = byId.get(id)?.parentId;
+  while (parentId && !visited.has(parentId)) {
+    visited.add(parentId);
+    ancestors.push(parentId);
+    parentId = byId.get(parentId)?.parentId;
+  }
+  return ancestors;
+}
+
+interface MovePageDialogProps {
+  page: PageItem;
+  pages: PageItem[];
+  onMove: (parentId: string | null) => Promise<void>;
+  onCancel: () => void;
+}
+
+function MovePageDialog({ page, pages, onMove, onCancel }: MovePageDialogProps) {
+  const [destination, setDestination] = useState(page.parentId ?? '');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const destinationRef = useRef<HTMLSelectElement>(null);
+  const requestPending = useRef(false);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    dialog.showModal();
+    destinationRef.current?.focus();
+    return () => dialog.close();
+  }, []);
+
+  const byId = new Map(pages.map(item => [item.id, item]));
+  const destinations = pages
+    .filter(item => item.id !== page.id)
+    .map(item => ({ item, ancestors: ancestorIds(byId, item.id) }))
+    .filter(({ ancestors }) => !ancestors.includes(page.id));
+  const unchanged = (destination || null) === page.parentId;
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (requestPending.current || unchanged) return;
+    requestPending.current = true;
+    setSaving(true);
+    setError('');
+
+    try {
+      await onMove(destination || null);
+    } catch {
+      requestPending.current = false;
+      setSaving(false);
+      setError('Não foi possível mover a página. Tente novamente.');
+    }
+  }
+
+  return (
+    <dialog
+      ref={dialogRef}
+      aria-labelledby="move-page-title"
+      onCancel={event => {
+        event.preventDefault();
+        if (!requestPending.current) onCancel();
+      }}
+      className="m-auto w-[calc(100%_-_2rem)] max-w-md rounded-xl border border-[var(--border-default)] bg-[var(--color-surface-1)] p-5 text-[var(--color-text)] shadow-xl backdrop:bg-black/60"
+    >
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <div>
+          <h2 id="move-page-title" className="text-lg font-semibold">Mover página</h2>
+          <p className="mt-1 break-words text-sm text-[var(--color-text-dim)]">{page.title}</p>
+        </div>
+        <div className="space-y-1.5">
+          <label htmlFor="move-page-destination" className="block text-sm font-medium">Destino</label>
+          <select
+            ref={destinationRef}
+            id="move-page-destination"
+            className="input min-h-11 w-full"
+            value={destination}
+            onChange={event => {
+              setDestination(event.target.value);
+              setError('');
+            }}
+            disabled={saving}
+          >
+            <option value="">Raiz</option>
+            {destinations.map(({ item, ancestors }) => (
+              <option key={item.id} value={item.id}>
+                {[...ancestors].reverse().map(id => byId.get(id)?.title).filter(Boolean).concat(item.title).join(' / ')}
+              </option>
+            ))}
+          </select>
+        </div>
+        {error && <p role="alert" className="text-sm text-[var(--color-danger)]">{error}</p>}
+        <div className="flex flex-wrap justify-end gap-2">
+          <button type="button" className="btn btn-secondary min-h-11" disabled={saving} onClick={onCancel}>
+            Cancelar
+          </button>
+          <button type="submit" className="btn btn-primary min-h-11" disabled={saving || unchanged}>
+            {saving ? 'Movendo…' : 'Mover'}
+          </button>
+        </div>
+      </form>
+    </dialog>
   );
 }

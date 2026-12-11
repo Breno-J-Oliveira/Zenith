@@ -1,5 +1,7 @@
 const assert = require('node:assert/strict');
-const { randomUUID } = require('node:crypto');
+const { randomUUID, createHash } = require('node:crypto');
+const { writeFile } = require('node:fs/promises');
+const { join } = require('node:path');
 const { chromium } = require('playwright');
 
 const web = 'http://localhost:3101';
@@ -277,6 +279,39 @@ async function verify() {
     await request(`${api}/tasks/${task.id}`, { token: visitorToken, expected: 404 });
     const ownerToken = (await context.cookies()).find(cookie => cookie.name === 'zenith_access')?.value;
     assert.ok(ownerToken, 'A conta proprietária deve receber um access token');
+    const image = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aH3sAAAAASUVORK5CYII=',
+      'base64',
+    );
+    const fileUpload = new FormData();
+    fileUpload.append('file', new Blob([image], { type: 'image/png' }), 'fixture-zenith.png');
+    const storedUpload = await fetch(api + '/uploads', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + ownerToken },
+      body: fileUpload,
+      signal: AbortSignal.timeout(15_000),
+    });
+    assert.equal(storedUpload.status, 201);
+    const { url: uploadPath, filename, size } = await storedUpload.json();
+    assert.match(uploadPath, /^\/uploads\/\d+-[a-f0-9]{16}\.png$/);
+    assert.equal(size, image.length);
+    const downloadOptions = token => ({
+      headers: { Authorization: 'Bearer ' + token },
+      signal: AbortSignal.timeout(15_000),
+    });
+    const privateUpload = await fetch(api + uploadPath, downloadOptions(ownerToken));
+    assert.equal(privateUpload.status, 200);
+    assert.equal(privateUpload.headers.get('cache-control'), 'private, no-store');
+    assert.deepEqual(Buffer.from(await privateUpload.arrayBuffer()), image);
+    const otherUpload = await fetch(api + uploadPath, downloadOptions(visitorToken));
+    assert.equal(otherUpload.status, 404);
+    if (process.env.RUNNER_TEMP) {
+      const { id: ownerId } = await request(api + '/auth/me', { token: ownerToken });
+      const sha256 = value => createHash('sha256').update(value).digest('hex');
+      await writeFile(join(process.env.RUNNER_TEMP, 'zenith-upload-fixture.json'), JSON.stringify({
+        owner: sha256(ownerId), filename, sha256: sha256(image),
+      }), { mode: 0o600 });
+    }
     const savedTask = await request(`${api}/tasks/${task.id}`, { token: ownerToken });
     assert.equal(savedTask.completed, true);
 
@@ -338,6 +373,44 @@ async function verify() {
     await editor.waitFor();
     assert.equal(await editor.inputValue(), draft);
 
+    await page.goto(web + '/paginas/');
+    const openMove = title => page.getByRole('button', { name: 'Mover página: ' + title, exact: true }).click();
+    const moveDialog = page.getByRole('dialog', { name: 'Mover página' });
+    const destination = moveDialog.getByLabel('Destino');
+    const move = moveDialog.getByRole('button', { name: 'Mover', exact: true });
+    const moved = page.getByText('Página movida.', { exact: true });
+
+    await openMove('Nova Página');
+    await destination.waitFor();
+    assert.equal(await destination.locator('option').filter({ hasText: child.title }).count(), 0);
+    await moveDialog.getByRole('button', { name: 'Cancelar', exact: true }).click();
+    await page.getByRole('button', { name: 'Expandir subpáginas de Nova Página', exact: true }).click();
+    await openMove(child.title);
+    await destination.selectOption({ label: 'Raiz' });
+    let failMove = true;
+    await page.route('**/pages/' + child.id, async route => {
+      if (failMove && route.request().method() === 'PATCH') {
+        failMove = false;
+        await route.fulfill({ status: 503 });
+      } else {
+        await route.continue();
+      }
+    });
+    await move.click();
+    await moveDialog.getByText('Não foi possível mover a página. Tente novamente.').waitFor();
+    assert.equal(await destination.inputValue(), '');
+    await move.click();
+    await moved.waitFor();
+    const movedChild = await request(api + '/pages/' + child.id, { token: ownerToken });
+    assert.equal(movedChild.parentId, null);
+
+    await openMove(child.title);
+    await destination.selectOption(pageId);
+    await move.click();
+    await moved.waitFor();
+    const returnedChild = await request(api + '/pages/' + child.id, { token: ownerToken });
+    assert.equal(returnedChild.parentId, pageId);
+    await request(api + '/pages/' + child.id, { token: visitorToken, expected: 404 });
     await page.goto(web + '/settings/');
     const [download] = await Promise.all([
       page.waitForEvent('download'),

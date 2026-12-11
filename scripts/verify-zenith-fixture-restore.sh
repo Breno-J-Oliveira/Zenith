@@ -65,4 +65,46 @@ with sqlite3.connect(restored_path.as_uri() + '?mode=ro', uri=True) as restored:
 print('SQLite fictício restaurado com integridade e vínculos verificados.')
 PY
 
-echo "Ensaio de restauração dos bancos concluído em $((SECONDS - start))s."
+python3 - "$GITHUB_WORKSPACE/apps/backend/uploads" "$RUNNER_TEMP/zenith-upload-fixture.json" "$scratch" <<'PY'
+import hashlib
+import json
+import pathlib
+import re
+import shutil
+import sys
+import tempfile
+
+root, manifest_path, scratch = (pathlib.Path(arg) for arg in sys.argv[1:])
+if manifest_path.is_symlink() or not manifest_path.is_file() or manifest_path.stat().st_size > 1_024:
+    raise SystemExit('Manifesto do upload fictício ausente ou inválido.')
+try:
+    manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+    owner, filename, expected = (manifest[key] for key in ('owner', 'filename', 'sha256'))
+    patterns = (r'[a-f0-9]{64}', r'[0-9]+-[a-f0-9]{16}\.png', r'[a-f0-9]{64}')
+    if not all(isinstance(value, str) and re.fullmatch(pattern, value)
+               for value, pattern in zip((owner, filename, expected), patterns)):
+        raise ValueError()
+except (ValueError, KeyError, TypeError):
+    raise SystemExit('Manifesto do upload fictício inválido.')
+
+relative = pathlib.Path(owner, filename)
+source = root / relative
+if root.resolve() != root or source.resolve() != source or not source.is_file():
+    raise SystemExit('Upload fictício ausente ou fora da pasta esperada.')
+if not 0 < source.stat().st_size <= 10 * 1024 * 1024:
+    raise SystemExit('Tamanho inválido para o upload fictício.')
+
+with tempfile.TemporaryDirectory(prefix='uploads-', dir=scratch) as working:
+    backup = pathlib.Path(working, 'backup') / relative
+    restored = pathlib.Path(working, 'restored') / relative
+    backup.parent.mkdir(parents=True)
+    restored.parent.mkdir(parents=True)
+    shutil.copyfile(source, backup)
+    shutil.copyfile(backup, restored)
+    for path in (source, backup, restored):
+        with path.open('rb') as fixture:
+            if hashlib.file_digest(fixture, 'sha256').hexdigest() != expected:
+                raise SystemExit('O hash do upload fictício diverge do manifesto.')
+print('Upload privado fictício restaurado com SHA-256 idêntico.')
+PY
+echo "Ensaio de restauração concluído em $((SECONDS - start))s."

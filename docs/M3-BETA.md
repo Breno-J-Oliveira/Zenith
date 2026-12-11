@@ -90,16 +90,23 @@ de staging dependem dos ensaios próprios.
    não houver acesso cruzado e os tempos medidos respeitarem os limites
    acordados para a beta.
 
-O CI executa um ensaio inicial de restauração dos bancos com a fixture da
-jornada autenticada. Restaura o PostgreSQL do NexusAuth em outro banco
-descartável e compara as contagens de contas e sessões. No SQLite, cria uma
-cópia consistente, verifica integridade e vínculos e compara as contagens de
-contas, tarefas e páginas. O log registra o tempo do ensaio.
-A próxima prioridade operacional é automatizar o ensaio de versão anterior
-e guardar os comprovantes por execução (Z-014, Z-015 e Z-089). Antes dos
-convites, repita os passos no staging autorizado com as configurações reais
-de TLS, SMTP e CAPTCHA. A evidência descartável abaixo serve de referência
-para esse ensaio.
+O CI usa as duas contas fictícias da jornada autenticada. Restaura o PostgreSQL
+do NexusAuth em outro banco descartável e compara as contagens de contas e
+sessões. No SQLite, cria uma cópia consistente, verifica integridade e vínculos
+e compara as contagens de contas, tarefas e páginas. A jornada verifica que
+só a conta proprietária lê o PNG privado. O ensaio restaura uma cópia do PNG
+no caminho da conta e compara o SHA-256 com o original.
+
+Para conferir um candidato, abra o run de **Verificar Zenith** no GitHub
+Actions e confirme o SHA. No passo **Validar rotina móvel com NexusAuth e API
+reais**, procure pelas confirmações de restauração do PostgreSQL e do SQLite,
+pela mensagem **Upload privado fictício restaurado com SHA-256 idêntico** e
+pelo tempo do ensaio. Registre o link do run, o SHA, os resultados e a duração.
+Mantenha dumps, manifestos, credenciais, tokens e chaves fora do registro.
+
+Ainda falta ensaiar a atualização sobre dados da versão anterior e o rollback
+com o build anterior (Z-014, Z-015 e Z-089). Antes dos convites, repita o ensaio
+no staging autorizado com TLS, SMTP e CAPTCHA configurados para o ambiente.
 
 ## Entrega de links de conta
 
