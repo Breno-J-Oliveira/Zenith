@@ -15,7 +15,7 @@ function mergeCsvValues(
   for (const [index, { id, type }] of properties.entries()) {
     const cell = cells[index];
     const previous = stored[id];
-    if (String(previous ?? '') === cell && (Object.hasOwn(stored, id) || type !== 'text')) continue;
+    if (String(previous ?? '') === cell && (previous !== undefined || type !== 'text')) continue;
     if (type === 'multi_select' || type === 'relation' || (previous != null && typeof previous !== 'string')) {
       throw new CsvIncompatibleCellError();
     }
