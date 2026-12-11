@@ -338,6 +338,34 @@ async function verify() {
     await editor.waitFor();
     assert.equal(await editor.inputValue(), draft);
 
+    await page.goto(web + '/settings/');
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('button', { name: /Exportar como JSON/ }).click(),
+    ]);
+    assert.match(download.suggestedFilename(), /^zenith-export-\d{4}-\d{2}-\d{2}\.json$/);
+    const stream = await download.createReadStream();
+    const chunks = [];
+    for await (const chunk of stream) chunks.push(chunk);
+    const exported = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    assert.ok(exported.data.tasks.some(record => record.id === task.id));
+
+    const malformed = {
+      name: 'zenith-invalid.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from('{'),
+    };
+    const [imported] = await Promise.all([
+      page.waitForResponse(response => response.url() === api + '/export/import'),
+      page.locator('input[type=file]').setInputFiles(malformed),
+    ]);
+    assert.equal(imported.status(), 200);
+    await page.getByText('A importação falhou.', { exact: false }).waitFor();
+    await page.locator('input[type=file]').setInputFiles({
+      ...malformed,
+      buffer: Buffer.alloc(20 * 1024 * 1024 + 1),
+    });
+    await page.getByText('Escolha um arquivo de até 20 MiB.').waitFor();
     const signedOutToken = (await context.cookies()).find(cookie => cookie.name === 'zenith_access')?.value;
     assert.ok(signedOutToken, 'O logout deve ser verificado com a sessão que estava ativa');
     await page.getByRole('button', { name: 'Menu da conta' }).click();

@@ -2,7 +2,28 @@
 
 import { useState, useRef } from 'react';
 import { ShellLayout } from '../../components/layout/ShellLayout';
-import { API } from '../../lib/api';
+import { ApiRequestError, apiGet, apiPost } from '../../lib/api';
+
+type ExportFormat = 'json' | 'csv';
+
+interface ImportSummary {
+  success: boolean;
+  counts: Record<string, number>;
+  errors: string[];
+}
+
+interface ImportFeedback {
+  kind: 'success' | 'warning' | 'error';
+  message: string;
+}
+
+const MAX_IMPORT_BYTES = 20 * 1024 * 1024;
+
+const feedbackClasses: Record<ImportFeedback['kind'], string> = {
+  success: 'bg-[var(--color-success-glow)] text-[var(--color-success)]',
+  warning: 'bg-[var(--color-surface-2)] text-[var(--color-warning)]',
+  error: 'bg-[var(--color-danger-glow)] text-[var(--color-danger)]',
+};
 
 export default function SettingsPage() {
   const [theme, setTheme] = useState('red');
@@ -19,8 +40,9 @@ export default function SettingsPage() {
   const [language, setLanguage] = useState('pt-BR');
   const [timezone, setTimezone] = useState('America/Sao_Paulo');
   const [importing, setImporting] = useState(false);
-  const [importResult, setImportResult] = useState<string | null>(null);
-  const [exporting, setExporting] = useState<'json' | 'csv' | null>(null);
+  const [importResult, setImportResult] = useState<ImportFeedback | null>(null);
+  const [exporting, setExporting] = useState<ExportFormat | null>(null);
+  const [exportError, setExportError] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const handleThemeChange = (newTheme: string) => {
@@ -40,81 +62,72 @@ export default function SettingsPage() {
     { id: 'green', label: 'Green', color: '#00CC44', description: 'Crescimento e equilíbrio' },
   ];
 
-  const handleExportJson = async () => {
-    setExporting('json');
+  const handleExport = async (format: ExportFormat) => {
+    setExportError('');
+    setExporting(format);
     try {
-      const res = await fetch(`${API}/export/json`, {
-        headers: { Accept: 'application/json' },
-        credentials: 'include',
-      });
-      if (!res.ok) throw new Error(`Erro ${res.status}`);
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `zenith-export-${new Date().toISOString().split('T')[0]}.json`;
-      a.click();
-      URL.revokeObjectURL(url);
-    } catch (err: any) {
-      alert(`Erro ao exportar: ${err.message}`);
+      const content = format === 'json'
+        ? JSON.stringify(await apiGet<unknown>('/export/json'), null, 2)
+        : await apiGet<string>('/export/csv', { headers: { Accept: 'text/csv' } });
+      const type = format === 'json' ? 'application/json' : 'text/csv';
+      const url = URL.createObjectURL(new Blob([content], { type }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `zenith-export-${new Date().toISOString().slice(0, 10)}.${format}`;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 0);
+    } catch (error) {
+      setExportError(error instanceof ApiRequestError && error.status === 401
+        ? 'Entre novamente para exportar seus dados.'
+        : 'Não foi possível exportar os dados. Tente novamente.');
     } finally {
       setExporting(null);
     }
   };
 
-  const handleExportCsv = async () => {
-    setExporting('csv');
-    try {
-      const res = await fetch(`${API}/export/csv`, {
-        headers: { Accept: 'text/csv' },
-        credentials: 'include',
-      });
-      if (!res.ok) throw new Error(`Erro ${res.status}`);
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `zenith-export-${new Date().toISOString().split('T')[0]}.csv`;
-      a.click();
-      URL.revokeObjectURL(url);
-    } catch (err: any) {
-      alert(`Erro ao exportar: ${err.message}`);
-    } finally {
-      setExporting(null);
-    }
-  };
-
-  const handleImportClick = () => {
-    fileInputRef.current?.click();
-  };
-
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+  const handleFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.currentTarget.files?.[0];
     if (!file) return;
+    event.currentTarget.value = '';
+    if (file.size > MAX_IMPORT_BYTES) {
+      setImportResult({ kind: 'error', message: 'Escolha um arquivo de até 20 MiB.' });
+      return;
+    }
+
     setImporting(true);
     setImportResult(null);
     try {
       const formData = new FormData();
       formData.append('file', file);
-      const res = await fetch(`${API}/export/import`, {
-        method: 'POST',
-        body: formData,
-        credentials: 'include',
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({ message: `Erro ${res.status}` }));
-        throw new Error(err.message || `Erro ${res.status}`);
+      const result = await apiPost<ImportSummary>('/export/import', formData, { json: false });
+      const imported = Object.values(result.counts).reduce((total, count) => total + count, 0);
+      if (!result.success) {
+        setImportResult({
+          kind: imported > 0 ? 'warning' : 'error',
+          message: imported > 0
+            ? `Importação parcial. Registros importados: ${imported}. Erros: ${result.errors.length}. Revise o arquivo antes de tentar novamente.`
+            : 'A importação falhou. Revise o formato e o conteúdo do arquivo.',
+        });
+      } else {
+        setImportResult({
+          kind: imported > 0 ? 'success' : 'warning',
+          message: imported > 0
+            ? `Registros importados: ${imported}.`
+            : 'Nenhum registro importado. Confira o conteúdo do arquivo.',
+        });
       }
-      const result = await res.json();
-      const counts = Object.entries(result.counts || {})
-        .map(([k, v]) => `${k}: ${v}`)
-        .join(', ');
-      setImportResult(`Importado com sucesso! ${counts}`);
-    } catch (err: any) {
-      setImportResult(`Erro: ${err.message}`);
+    } catch (error) {
+      let message = 'Não foi possível importar os dados. Tente novamente.';
+      if (error instanceof ApiRequestError && error.status === 413) {
+        message = 'Escolha um arquivo de até 20 MiB.';
+      } else if (error instanceof ApiRequestError && error.status === 401) {
+        message = 'Entre novamente para importar seus dados.';
+      } else if (error instanceof ApiRequestError && error.status === 400) {
+        message = 'Escolha um arquivo JSON ou CSV do Zenith.';
+      }
+      setImportResult({ kind: 'error', message });
     } finally {
       setImporting(false);
-      if (fileInputRef.current) fileInputRef.current.value = '';
     }
   };
 
@@ -367,7 +380,7 @@ export default function SettingsPage() {
 
           <div className="space-y-3">
             <button
-              onClick={handleExportJson}
+              onClick={() => handleExport('json')}
               disabled={exporting !== null}
               className="w-full flex items-center justify-between p-4 rounded-lg bg-[var(--color-surface-2)]/30 border border-[var(--border-default)] hover:border-[var(--color-primary)]/50 transition-all group disabled:opacity-50"
             >
@@ -382,7 +395,7 @@ export default function SettingsPage() {
                   <p className="text-sm font-medium text-[var(--color-text)]">
                     {exporting === 'json' ? 'Exportando...' : 'Exportar como JSON'}
                   </p>
-                  <p className="text-xs text-[var(--color-text-muted)]">Baixe todos os seus dados completos</p>
+                  <p className="text-xs text-[var(--color-text-muted)]">Baixe os dados da sua conta em um arquivo JSON</p>
                 </div>
               </div>
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-[var(--color-text-muted)] group-hover:text-[var(--color-primary)] transition-colors">
@@ -391,7 +404,7 @@ export default function SettingsPage() {
             </button>
 
             <button
-              onClick={handleExportCsv}
+              onClick={() => handleExport('csv')}
               disabled={exporting !== null}
               className="w-full flex items-center justify-between p-4 rounded-lg bg-[var(--color-surface-2)]/30 border border-[var(--border-default)] hover:border-[var(--color-primary)]/50 transition-all group disabled:opacity-50"
             >
@@ -406,7 +419,7 @@ export default function SettingsPage() {
                   <p className="text-sm font-medium text-[var(--color-text)]">
                     {exporting === 'csv' ? 'Exportando...' : 'Exportar como CSV'}
                   </p>
-                  <p className="text-xs text-[var(--color-text-muted)]">Apenas dados tabulares dos databases</p>
+                  <p className="text-xs text-[var(--color-text-muted)]">Baixe os dados tabulares das suas bases</p>
                 </div>
               </div>
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-[var(--color-text-muted)] group-hover:text-[var(--color-primary)] transition-colors">
@@ -415,7 +428,7 @@ export default function SettingsPage() {
             </button>
 
             <button
-              onClick={handleImportClick}
+              onClick={() => fileInputRef.current?.click()}
               disabled={importing}
               className="w-full flex items-center justify-between p-4 rounded-lg bg-[var(--color-surface-2)]/30 border border-[var(--border-default)] hover:border-[var(--color-primary)]/50 transition-all group disabled:opacity-50"
             >
@@ -431,7 +444,7 @@ export default function SettingsPage() {
                   <p className="text-sm font-medium text-[var(--color-text)]">
                     {importing ? 'Importando...' : 'Importar dados'}
                   </p>
-                  <p className="text-xs text-[var(--color-text-muted)]">Restaure dados de um backup JSON ou CSV</p>
+                  <p className="text-xs text-[var(--color-text-muted)]">Importe registros de um arquivo JSON ou CSV do Zenith de até 20 MiB</p>
                 </div>
               </div>
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-[var(--color-text-muted)] group-hover:text-[var(--color-primary)] transition-colors">
@@ -439,14 +452,16 @@ export default function SettingsPage() {
               </svg>
             </button>
 
+            {exportError && (
+              <p role="alert" className="text-sm text-[var(--color-danger)]">{exportError}</p>
+            )}
             {importResult && (
-              <div className={`p-3 rounded-lg text-sm ${
-                importResult.startsWith('Erro')
-                  ? 'bg-[var(--color-danger-glow)] text-[var(--color-danger)]'
-                  : 'bg-[var(--color-success-glow)] text-[var(--color-success)]'
-              }`}>
-                {importResult}
-              </div>
+              <p
+                role={importResult.kind === 'success' ? 'status' : 'alert'}
+                className={`p-3 rounded-lg text-sm ${feedbackClasses[importResult.kind]}`}
+              >
+                {importResult.message}
+              </p>
             )}
           </div>
 

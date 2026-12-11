@@ -1,12 +1,14 @@
 import {
   Controller, Get, Post, Body, Res, UseInterceptors, UploadedFile,
-  HttpCode, HttpStatus, BadRequestException,
+  HttpCode, HttpStatus, BadRequestException, PayloadTooLargeException,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Response } from 'express';
 import { CurrentUser, ZenithUser } from '../auth/current-user.decorator';
 import { ExportService } from './export.service';
 import { ImportService } from './import.service';
+
+const MAX_IMPORT_BYTES = 20 * 1024 * 1024;
 
 @Controller('export')
 export class ExportController {
@@ -55,13 +57,16 @@ export class ExportController {
    * e importa os dados no banco.
    */
   @Post('import')
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_IMPORT_BYTES + 1 } }))
   @HttpCode(HttpStatus.OK)
   async importFile(
     @CurrentUser() user: ZenithUser,
     @UploadedFile() file: any,
   ) {
     if (!file) throw new BadRequestException('Arquivo não enviado (campo "file" obrigatório)');
+    if (file.size > MAX_IMPORT_BYTES) {
+      throw new PayloadTooLargeException('O arquivo excede o limite de 20 MB');
+    }
     const result = await this.importService.importFile(
       user.id,
       file.buffer,
