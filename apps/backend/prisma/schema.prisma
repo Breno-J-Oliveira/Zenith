@@ -276,6 +276,7 @@ model Notification {
   read        Boolean  @default(false)
   relatedType String?  // task | goal | appointment | routine
   relatedId   String?
+  dedupeKey   String?  @unique
   createdAt   DateTime @default(now())
 
   @@index([userId])

@@ -1,6 +1,8 @@
-import { Injectable, NotFoundException, Logger } from '@nestjs/common';
-import { getCivilDayBounds } from '../../../../packages/shared/src/civil-date';
-import { PrismaService, MOCK_USER_ID } from '../prisma.service';
+import { Injectable, NotFoundException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { getCivilDate, getCivilDayBounds } from '../../../../packages/shared/src/civil-date';
+import { PrismaService } from '../prisma.service';
+import { occursOn } from '../routines/occurs-on';
 
 export type NotificationType = 'info' | 'success' | 'warning' | 'error' | 'reminder';
 
@@ -20,8 +22,6 @@ export interface NotificationCount {
 
 @Injectable()
 export class NotificationsService {
-  private readonly logger = new Logger(NotificationsService.name);
-
   constructor(private readonly prisma: PrismaService) {}
 
   /**
@@ -104,33 +104,56 @@ export class NotificationsService {
    * Auto-cria notificação para rotinas que estão agendadas para hoje.
    * Chamado pelo /notifications/auto-check (que pode ser invocado por cron).
    */
-  async notifyTodaysRoutines(userId: string) {
+  async notifyTodaysRoutines(userId: string, instant = new Date()) {
     const routines = await this.prisma.routine.findMany({
       where: { userId, active: true },
     });
-    const { start, end } = getCivilDayBounds();
-    const created: any[] = [];
-    for (const r of routines) {
-      // Evita duplicar: só cria se não existir notificação para essa rotina hoje
+    const date = getCivilDate(instant);
+    const { start, end } = getCivilDayBounds(instant);
+    const notifications: ReturnType<NotificationsService['format']>[] = [];
+    for (const routine of routines) {
+      if (!occursOn(routine, date)) continue;
+
+      const dedupeKey = JSON.stringify([userId, 'routine', routine.id, date]);
       const existing = await this.prisma.notification.findFirst({
         where: {
           userId,
           relatedType: 'routine',
-          relatedId: r.id,
-          createdAt: { gte: start, lt: end },
+          relatedId: routine.id,
+          OR: [
+            { dedupeKey },
+            // As notificações anteriores à migração não têm chave de deduplicação.
+            { dedupeKey: null, createdAt: { gte: start, lt: end } },
+          ],
         },
+        select: { id: true },
       });
       if (existing) continue;
-      const created1 = await this.create(userId, {
-        title: `🔄 Rotina: ${r.title}`,
-        body: `Não esqueça da sua rotina de hoje às ${r.time}!`,
-        type: 'reminder',
-        relatedType: 'routine',
-        relatedId: r.id,
-      });
-      created.push(created1);
+
+      try {
+        const notification = await this.prisma.notification.create({
+          data: {
+            userId,
+            title: `🔄 Rotina: ${routine.title}`,
+            body: `Não esqueça da sua rotina de hoje às ${routine.time}!`,
+            type: 'reminder',
+            relatedType: 'routine',
+            relatedId: routine.id,
+            dedupeKey,
+            createdAt: instant,
+          },
+        });
+        notifications.push(this.format(notification));
+      } catch (error) {
+        if (!(error instanceof Prisma.PrismaClientKnownRequestError) ||
+            error.code !== 'P2002' ||
+            !Array.isArray(error.meta?.target) ||
+            !error.meta.target.includes('dedupeKey')) {
+          throw error;
+        }
+      }
     }
-    return { count: created.length, notifications: created };
+    return { count: notifications.length, notifications };
   }
 
   /**

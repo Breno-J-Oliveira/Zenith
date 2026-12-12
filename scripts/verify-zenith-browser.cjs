@@ -378,6 +378,15 @@ async function verify() {
     await page.locator('section[aria-labelledby="today-agenda-heading"]')
       .getByText(generatedRoutineTitle, { exact: true }).waitFor();
     await page.unroute(ensureRoutineUrl);
+    const notifyRoutines = token => request(api + '/notifications/auto-check', {
+      body: {}, token, expected: 201,
+    });
+    const checks = await Promise.all([notifyRoutines(ownerToken), notifyRoutines(ownerToken)]);
+    assert.equal(checks.reduce((total, check) => total + check.count, 0), 1);
+    const reminders = token => request(api + '/notifications?type=reminder', { token });
+    const ownerReminders = await reminders(ownerToken);
+    assert.equal(ownerReminders.filter(item => item.relatedId === dailyRoutine.id).length, 1);
+    assert.ok(!(await reminders(visitorToken)).some(item => item.relatedId === dailyRoutine.id));
     const image = Buffer.from(
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aH3sAAAAASUVORK5CYII=',
       'base64',
