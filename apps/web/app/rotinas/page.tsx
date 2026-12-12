@@ -224,7 +224,7 @@ function RoutineContent() {
                           const tasks = await apiPost<Task[]>(`/routines/${routine.id}/generate-tasks?days=7`);
                           setGenerated(current => ({ ...current, [routine.id]: tasks.length }));
                         }, 'A geração não terminou. Você pode tentar de novo sem duplicar as tarefas.')}>
-                        <CalendarDays size={16} aria-hidden="true" /> {actions[routine.id] === 'Gerando…' ? 'Gerando…' : 'Gerar para 7 dias'}
+                        <CalendarDays size={16} aria-hidden="true" /> {actions[routine.id] === 'Gerando…' ? 'Gerando…' : 'Gerar agora'}
                       </button>
                       <button type="button" className="btn btn-secondary min-h-11 disabled:opacity-50" disabled={busy}
                         onClick={() => void runAction(routine.id, 'Atualizando…', async () => {

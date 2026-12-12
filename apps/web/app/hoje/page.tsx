@@ -6,7 +6,7 @@ import { getCivilDate, getCivilTime, ZENITH_TIME_ZONE } from '../../../../packag
 import type { Task } from '../../../../packages/shared/src/types';
 import { ShellLayout } from '../../components/layout/ShellLayout';
 import { EventBadge } from '../../components/calendar/EventBadge';
-import { apiGet, apiPatch } from '@/lib/api';
+import { apiGet, apiPatch, apiPost } from '@/lib/api';
 import { CaptureForm, formatTaskDate, PlanActions } from './PersonalTaskControls';
 
 interface CalendarEvent {
@@ -69,6 +69,7 @@ function HojePageContent() {
   const [calendarLoading, setCalendarLoading] = useState(true);
   const [tasksLoading, setTasksLoading] = useState(true);
   const [calendarError, setCalendarError] = useState(false);
+  const [routineGenerationFailed, setRoutineGenerationFailed] = useState(false);
   const [tasksError, setTasksError] = useState(false);
   const [retry, setRetry] = useState(0);
   const [briefing, setBriefing] = useState<Briefing | null>(null);
@@ -84,6 +85,7 @@ function HojePageContent() {
   const upcomingHeading = useRef<HTMLHeadingElement>(null);
   const pending = useRef(new Set<string>());
   const readingTasks = useRef<Map<string, Task> | null>(null);
+  const routineGeneration = useRef<{ day: string; result: Promise<boolean> } | null>(null);
 
   useEffect(() => {
     const update = () => setNow(new Date());
@@ -99,10 +101,28 @@ function HojePageContent() {
     const controller = new AbortController();
     setCalendarLoading(true);
     setCalendarError(false);
-    apiGet<CalendarEvent[]>('/calendar', { params: { from: today, to: today }, signal: controller.signal })
-      .then((data) => { if (!controller.signal.aborted) setEvents(data); })
-      .catch(() => { if (!controller.signal.aborted) setCalendarError(true); })
-      .finally(() => { if (!controller.signal.aborted) setCalendarLoading(false); });
+    // A releitura da agenda e a remontagem do efeito reutilizam a mesma geração.
+    if (routineGeneration.current?.day !== today) {
+      const result = apiPost('/routines/ensure-upcoming', undefined, { signal: AbortSignal.timeout(5_000) })
+        .then(() => true, () => false);
+      routineGeneration.current = { day: today, result };
+    }
+
+    void routineGeneration.current.result.then(async (generated) => {
+      if (controller.signal.aborted) return;
+      setRoutineGenerationFailed(!generated);
+      try {
+        const data = await apiGet<CalendarEvent[]>('/calendar', {
+          params: { from: today, to: today },
+          signal: controller.signal,
+        });
+        if (!controller.signal.aborted) setEvents(data);
+      } catch {
+        if (!controller.signal.aborted) setCalendarError(true);
+      } finally {
+        if (!controller.signal.aborted) setCalendarLoading(false);
+      }
+    });
     return () => controller.abort();
   }, [today, retry]);
 
@@ -409,6 +429,11 @@ function HojePageContent() {
             )}
           </div>
 
+          {routineGenerationFailed && (
+            <p role="status" className="text-sm text-[var(--color-text-dim)]">
+              Não foi possível gerar novas ocorrências. As já planejadas continuam na agenda.
+            </p>
+          )}
           {calendarError && (
             <div className="flex flex-wrap items-center gap-2">
               <p role="alert" className="text-sm text-[var(--color-danger)]">Não foi possível carregar a agenda.</p>

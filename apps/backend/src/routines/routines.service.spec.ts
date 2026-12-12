@@ -2,10 +2,13 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, readdir, rmdir, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { BadRequestException } from '@nestjs/common';
 import { after, before, test } from 'node:test';
 import { addCivilDays, getCivilDate } from '../../../../packages/shared/src/civil-date';
 import { PrismaService } from '../prisma.service';
 import { RoutinesService } from './routines.service';
+import { RoutinesController } from './routines.controller';
+import { occursOn } from './occurs-on';
 
 const userId = 'routine-test-user';
 let directory: string;
@@ -89,4 +92,53 @@ test('generation preserves a legacy occurrence and its completion on the stored 
 
   assert.deepEqual(generated.map(task => task.date), [addCivilDays(today, 1)]);
   assert.deepEqual(storedToday, [existing]);
+});
+
+test('ocorre diariamente, no dia semanal de São Paulo e só no dia mensal existente', () => {
+  const createdAt = '2026-02-01T02:30:00.000Z'; // Em São Paulo, sábado, dia 31.
+  const routine = { createdAt, frequency: 'daily' };
+  assert.equal(occursOn(routine, '2026-02-28'), true);
+  assert.equal(occursOn({ ...routine, frequency: 'weekly' }, '2026-02-07'), true);
+  assert.equal(occursOn({ ...routine, frequency: 'weekly' }, '2026-02-08'), false);
+  assert.equal(occursOn({ ...routine, frequency: 'monthly' }, '2026-02-28'), false);
+  assert.equal(occursOn({ ...routine, frequency: 'monthly' }, '2026-03-31'), true);
+});
+
+test('gera sete dias para rotinas ativas da conta, sem duplicar em chamadas sequenciais ou concorrentes', async () => {
+  const ownerId = 'routine-ensure-test-user';
+  await prisma.user.create({ data: { id: ownerId, name: 'Agenda teste', email: 'routine-ensure@example.test' } });
+  const dto = { title: 'Planejamento', frequency: 'daily', time: '09:00', duration: 30 } as const;
+  const active = await service.create(ownerId, dto);
+  const inactive = await service.create(ownerId, { ...dto, title: 'Pausada' });
+  const otherAccount = await service.create(userId, { ...dto, title: 'De outra conta' });
+  await service.update(ownerId, inactive.id, { active: false });
+  const parallel = new RoutinesService(otherPrisma);
+  const controller = new RoutinesController(service);
+  const owner = { id: ownerId, name: 'Agenda teste', email: 'routine-ensure@example.test', theme: 'dark' };
+
+  const results = await Promise.all([
+    controller.ensureUpcoming(owner),
+    parallel.ensureUpcoming(ownerId),
+  ]);
+  assert.equal(results.reduce((total, { created }) => total + created, 0), 7);
+  assert.deepEqual(await controller.ensureUpcoming(owner), { created: 0 });
+  assert.deepEqual(await service.ensureUpcoming(ownerId), { created: 0 });
+
+  const generated = await prisma.task.findMany({ where: { userId: ownerId }, orderBy: { date: 'asc' } });
+  assert.deepEqual(generated.map(task => task.routineId), Array(7).fill(active.id));
+  assert.deepEqual(generated.map(task => task.date), Array.from({ length: 7 }, (_, i) => addCivilDays(getCivilDate(), i)));
+  assert.equal(await prisma.task.count({ where: { routineId: { in: [inactive.id, otherAccount.id] } } }), 0);
+});
+
+test('recusa quantidade de dias fora do limite ou malformada sem gravar', async () => {
+  const routine = await createDailyRoutine('Validação');
+  const controller = new RoutinesController(service);
+  const owner = { id: userId, name: 'Teste', email: 'routine-test@example.test', theme: 'dark' };
+  for (const invalid of ['0', '1000', 'abc', '2abc', '1.5', '']) {
+    await assert.rejects(controller.generateTasks(owner, routine.id, invalid), (error: unknown) =>
+      error instanceof BadRequestException && error.getStatus() === 400,
+    );
+  }
+  assert.equal(await prisma.task.count({ where: { routineId: routine.id } }), 0);
+  assert.equal((await controller.generateTasks(owner, routine.id, '31')).length, 31);
 });

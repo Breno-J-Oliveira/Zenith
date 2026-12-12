@@ -184,13 +184,14 @@ async function verify() {
 
   const browser = await chromium.launch();
   try {
-    const page = await browser.newPage({
+    const context = await browser.newContext({
       viewport: { width: 390, height: 844 },
       isMobile: true,
       hasTouch: true,
       locale: 'pt-BR',
       timezoneId: 'America/Sao_Paulo',
     });
+    const page = await context.newPage();
     page.setDefaultTimeout(15_000);
 
     await registerFromBrowser(page, owner);
@@ -261,7 +262,6 @@ async function verify() {
 
     await page.reload();
     await page.getByText(title, { exact: true }).waitFor();
-    const context = page.context();
     const refresh = (await context.cookies()).find(cookie => cookie.name === 'zenith_refresh');
     assert.equal(refresh?.httpOnly, true);
     const rejected = await context.request.post(web + '/api/session/', {
@@ -337,6 +337,47 @@ async function verify() {
     assert.equal(closedPast.completed, true);
     const returnedToInbox = await request(api + '/tasks/' + overdueTasks[2].id, { token: ownerToken });
     assert.ok(returnedToInbox.date == null);
+    const generatedRoutineTitle = 'Rotina criada automaticamente';
+    const dailyRoutine = await request(api + '/routines', {
+      body: { title: generatedRoutineTitle, frequency: 'daily', time: '09:30', duration: 20 },
+      token: ownerToken,
+      expected: 201,
+    });
+    for (const days of ['0', '1000', 'abc']) {
+      await request(api + '/routines/' + dailyRoutine.id + '/generate-tasks?days=' + days, {
+        body: {}, token: ownerToken, expected: 400,
+      });
+    }
+    const occurrenceId = 'routine-occurrence-' + dailyRoutine.id + '-' + civilToday;
+    const taskWindow = '/tasks?from=' + civilToday + '&to=' + civilToday;
+    const readRoutineTasks = token => request(api + taskWindow, { token });
+    assert.ok(!(await readRoutineTasks(ownerToken)).some(record => record.id === occurrenceId));
+
+    const parallelPage = await context.newPage();
+    try {
+      await Promise.all([page.reload(), parallelPage.goto(web + '/hoje/')]);
+      for (const current of [page, parallelPage]) {
+        const agenda = current.locator('section[aria-labelledby="today-agenda-heading"]');
+        const occurrence = agenda.getByText(generatedRoutineTitle, { exact: true });
+        await occurrence.waitFor();
+        assert.equal(await occurrence.count(), 1);
+      }
+    } finally {
+      await parallelPage.close();
+    }
+    const ownerRoutineTasks = (await readRoutineTasks(ownerToken)).filter(record => record.id === occurrenceId);
+    assert.equal(ownerRoutineTasks.length, 1);
+    assert.ok(!(await readRoutineTasks(visitorToken)).some(record => record.id === occurrenceId));
+    const ensureRoutineUrl = api + '/routines/ensure-upcoming';
+    await page.route(ensureRoutineUrl, async route => {
+      if (route.request().method() === 'POST') return route.fulfill({ status: 503 });
+      return route.continue();
+    });
+    await page.reload();
+    await page.getByText('Não foi possível gerar novas ocorrências. As já planejadas continuam na agenda.', { exact: true }).waitFor();
+    await page.locator('section[aria-labelledby="today-agenda-heading"]')
+      .getByText(generatedRoutineTitle, { exact: true }).waitFor();
+    await page.unroute(ensureRoutineUrl);
     const image = Buffer.from(
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aH3sAAAAASUVORK5CYII=',
       'base64',

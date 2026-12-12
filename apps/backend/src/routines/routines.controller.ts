@@ -43,13 +43,20 @@ export class RoutinesController {
     await this.routinesService.remove(user.id, id);
   }
 
+  @Post('ensure-upcoming')
+  @HttpCode(HttpStatus.OK)
+  ensureUpcoming(@CurrentUser() user: ZenithUser) {
+    return this.routinesService.ensureUpcoming(user.id);
+  }
+
   @Post(':id/generate-tasks')
   generateTasks(
     @CurrentUser() user: ZenithUser,
     @Param('id') id: string,
     @Query('days') days?: string,
   ) {
-    const n = days ? parseInt(days) : 7;
-    return this.routinesService.generateTasks(user.id, id, n);
+    if (days === undefined) return this.routinesService.generateTasks(user.id, id);
+    const count = typeof days === 'string' && /^\d+$/.test(days) ? Number(days) : NaN;
+    return this.routinesService.generateTasks(user.id, id, count);
   }
 }

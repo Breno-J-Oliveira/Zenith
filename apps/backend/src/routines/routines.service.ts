@@ -1,7 +1,8 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { civilDateAnchor, getCivilDate } from '../../../../packages/shared/src/civil-date';
+import { addCivilDays, getCivilDate } from '../../../../packages/shared/src/civil-date';
 import { PrismaService } from '../prisma.service';
+import { occursOn } from './occurs-on';
 import {
   Routine, CreateRoutineDTO, UpdateRoutineDTO,
   RoutineFrequency, Task, TaskStatus,
@@ -65,67 +66,79 @@ export class RoutinesService {
     await this.prisma.routine.delete({ where: { id } });
   }
 
+  async ensureUpcoming(userId: string, days = 7): Promise<{ created: number }> {
+    this.validateDays(days);
+    const today = getCivilDate();
+    const routines = await this.findAll(userId, { active: true });
+    let created = 0;
+    for (const routine of routines) {
+      created += (await this.generateOccurrences(userId, routine, days, today)).length;
+    }
+    return { created };
+  }
+
   async generateTasks(userId: string, routineId: string, days: number = 7): Promise<Task[]> {
+    this.validateDays(days);
     const routine = await this.findOne(userId, routineId); // ownership
+    return this.generateOccurrences(userId, routine, days, getCivilDate());
+  }
+
+  private validateDays(days: number) {
+    if (!Number.isInteger(days) || days < 1 || days > 31) {
+      throw new BadRequestException('Informe um número inteiro de dias entre 1 e 31.');
+    }
+  }
+
+  private async generateOccurrences(userId: string, routine: Routine, days: number, from: string): Promise<Task[]> {
     const tasks: Task[] = [];
-    const date = civilDateAnchor(getCivilDate());
-    const createdDate = civilDateAnchor(getCivilDate(new Date(routine.createdAt)));
-    const occurrencePrefix = `routine-occurrence-${routine.id}-`;
+    const routineId = routine.id;
+    const occurrencePrefix = `routine-occurrence-${routineId}-`;
 
-    for (let i = 0; i < days; i++, date.setUTCDate(date.getUTCDate() + 1)) {
-      const dateStr = date.toISOString().slice(0, 10);
-      let shouldGenerate = false;
-      if (routine.frequency === 'daily') {
-        shouldGenerate = true;
-      } else if (routine.frequency === 'weekly') {
-        shouldGenerate = date.getUTCDay() === createdDate.getUTCDay();
-      } else if (routine.frequency === 'monthly') {
-        shouldGenerate = date.getUTCDate() === createdDate.getUTCDate();
-      }
+    for (let i = 0; i < days; i++) {
+      const dateStr = addCivilDays(from, i);
+      if (!occursOn(routine, dateStr)) continue;
 
-      if (shouldGenerate) {
-        // A data no ID é a data original da série e não muda ao reagendar.
-        const id = `${occurrencePrefix}${dateStr}`;
-        const existing = await this.prisma.task.findFirst({
-          where: {
+      // A data no ID é a data original da série e não muda ao reagendar.
+      const id = `${occurrencePrefix}${dateStr}`;
+      const existing = await this.prisma.task.findFirst({
+        where: {
+          userId,
+          routineId,
+          OR: [
+            { id },
+            // Registros antigos só têm a data atual como referência.
+            { date: dateStr, NOT: { id: { startsWith: occurrencePrefix } } },
+          ],
+        },
+        select: { id: true },
+      });
+      if (existing) continue;
+
+      try {
+        const record = await this.prisma.task.create({
+          data: {
+            id,
             userId,
             routineId,
-            OR: [
-              { id },
-              // Registros antigos só têm a data atual como referência.
-              { date: dateStr, NOT: { id: { startsWith: occurrencePrefix } } },
-            ],
+            title: routine.title,
+            date: dateStr,
+            status: 'ACTIVE',
+            completed: false,
+            time: routine.time,
+            duration: routine.duration,
           },
+        });
+        tasks.push(this.toRoutineTask(record));
+      } catch (error) {
+        if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') {
+          throw error;
+        }
+        // Outro processo pode ter inserido a ocorrência após a consulta.
+        const concurrent = await this.prisma.task.findUnique({
+          where: { id, userId, routineId },
           select: { id: true },
         });
-        if (existing) continue;
-
-        try {
-          const record = await this.prisma.task.create({
-            data: {
-              id,
-              userId,
-              routineId,
-              title: routine.title,
-              date: dateStr,
-              status: 'ACTIVE',
-              completed: false,
-              time: routine.time,
-              duration: routine.duration,
-            },
-          });
-          tasks.push(this.toRoutineTask(record));
-        } catch (error) {
-          if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') {
-            throw error;
-          }
-          // Outro processo pode ter inserido a ocorrência após a consulta.
-          const concurrent = await this.prisma.task.findUnique({
-            where: { id, userId, routineId },
-            select: { id: true },
-          });
-          if (!concurrent) throw error;
-        }
+        if (!concurrent) throw error;
       }
     }
 
