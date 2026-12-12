@@ -279,6 +279,64 @@ async function verify() {
     await request(`${api}/tasks/${task.id}`, { token: visitorToken, expected: 404 });
     const ownerToken = (await context.cookies()).find(cookie => cookie.name === 'zenith_access')?.value;
     assert.ok(ownerToken, 'A conta proprietária deve receber um access token');
+    const yesterday = new Date(civilToday + 'T00:00:00Z');
+    yesterday.setUTCDate(yesterday.getUTCDate() - 1);
+    const yesterdayDate = yesterday.toISOString().slice(0, 10);
+    const overdueTitles = ['Replanejar tarefa atrasada', 'Concluir tarefa atrasada', 'Devolver tarefa atrasada'];
+    const overdueTasks = [];
+    for (const title of overdueTitles) {
+      const captured = await request(api + '/tasks/capture', {
+        body: { title, requestId: randomUUID() }, token: ownerToken, expected: 201,
+      });
+      const response = await fetch(api + '/tasks/personal/' + captured.id, {
+        method: 'PATCH',
+        headers: { Authorization: 'Bearer ' + ownerToken, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ date: yesterdayDate }),
+        signal: AbortSignal.timeout(15_000),
+      });
+      assert.equal(response.status, 200);
+      overdueTasks.push(captured);
+    }
+    const visitorDaily = await request(api + '/tasks/personal?from=' + civilToday, { token: visitorToken });
+    assert.ok(overdueTasks.every(record => !visitorDaily.overdue.some(visible => visible.id === record.id)));
+    await page.goto(web + '/hoje/');
+    const overdue = page.getByRole('region', { name: 'Atrasadas', exact: true });
+    await overdue.getByText(overdueTitles[0], { exact: true }).waitFor();
+    assert.equal(await page.getByText(overdueTitles[0], { exact: true }).count(), 1);
+    await overdue.locator('time[datetime="' + yesterdayDate + '"]').first().waitFor();
+
+    const replanPast = overdue.getByRole('button', { name: 'Planejar para amanhã: ' + overdueTitles[0], exact: true });
+    let rejectOverdueChange = true;
+    await page.route(api + '/tasks/personal/' + overdueTasks[0].id, async route => {
+      if (rejectOverdueChange && route.request().method() === 'PATCH') {
+        rejectOverdueChange = false;
+        await route.fulfill({ status: 503 });
+        return;
+      }
+      await route.continue();
+    });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+    await replanPast.focus();
+    await page.keyboard.press('Enter');
+    await overdue.getByRole('alert').waitFor();
+    await overdue.getByText(overdueTitles[0], { exact: true }).waitFor();
+    await overdue.getByRole('button', { name: 'Tentar novamente: ' + overdueTitles[0], exact: true }).press('Enter');
+    await page.waitForFunction(() => document.activeElement?.id === 'upcoming-heading');
+    await page.reload();
+    const replanned = page.getByRole('listitem').filter({ has: page.getByText(overdueTitles[0], { exact: true }) });
+    await replanned.locator('time[datetime="' + tomorrowDate + '"]').waitFor();
+
+    await overdue.getByRole('button', { name: 'Concluir: ' + overdueTitles[1], exact: true }).press('Enter');
+    await page.waitForFunction(() => document.activeElement?.id === 'today-agenda-heading');
+    await overdue.getByRole('button', { name: 'Devolver à caixa: ' + overdueTitles[2], exact: true }).press('Enter');
+    await page.waitForFunction(() => document.activeElement?.id === 'inbox-heading');
+    await page.reload();
+    await page.getByText(overdueTitles[2], { exact: true }).waitFor();
+    assert.equal(await overdue.count(), 0);
+    const closedPast = await request(api + '/tasks/' + overdueTasks[1].id, { token: ownerToken });
+    assert.equal(closedPast.completed, true);
+    const returnedToInbox = await request(api + '/tasks/' + overdueTasks[2].id, { token: ownerToken });
+    assert.ok(returnedToInbox.date == null);
     const image = Buffer.from(
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aH3sAAAAASUVORK5CYII=',
       'base64',

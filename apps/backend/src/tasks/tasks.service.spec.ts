@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, readFile, readdir, rmdir, unlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { PrismaService } from '../prisma.service';
 import { TasksService } from './tasks.service';
 
 const firstUserId = 'test-account-a';
@@ -49,28 +53,74 @@ test('capture retries use the same ID and keep the original task, independently 
   assert.equal(records.size, 2);
 });
 
-test('personal lists isolate the account, exclude related tasks, and split the date and inbox filters', async () => {
-  const service = new TasksService(null, {
-    task: {
-      async findMany({ where }: { where: unknown }) {
-        assert.deepEqual(where, {
-          userId: firstUserId,
-          ...personal,
-          OR: [{ date: null, status: 'ACTIVE', completed: false }, { date: { gte: day } }],
-        });
-        return [
-          { id: 'inbox', date: null, completed: false, createdAt: new Date() },
-          { id: 'today', date: day, completed: true, createdAt: new Date() },
-        ];
-      },
-    },
-  } as any);
+test('tarefas pessoais separam atrasadas, caixa e próximas com limite e isolamento por conta', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'zenith-overdue-'));
+  const datasourceUrl = 'file:' + join(directory, 'tasks.sqlite').replace(/\\/g, '/');
+  const prisma = new PrismaService({ datasourceUrl });
+  const service = new TasksService(null, prisma);
 
-  const result = await service.findPersonal(firstUserId, day);
-  assert.deepEqual(result.inbox.map(item => item.id), ['inbox']);
-  assert.deepEqual(result.upcoming.map(item => item.id), ['today']);
-  assert.equal(result.upcoming[0].completed, true);
-  await assert.rejects(service.findPersonal(firstUserId, '2027-02-29'), BadRequestException);
+  try {
+    const path = join(process.cwd(), 'prisma/migrations/20260709181125_init/migration.sql');
+    const migration = await readFile(path, 'utf8');
+    for (const statement of migration.split(';').map(sql => sql.trim()).filter(Boolean)) {
+      await prisma.$executeRawUnsafe(statement);
+    }
+    await prisma.user.create({ data: { id: firstUserId, name: 'Conta fictícia', email: 'zenith-overdue@example.com' } });
+    const goal = await prisma.goal.create({ data: { userId: firstUserId, title: 'Meta fictícia' } });
+
+    const yesterday = '2028-02-28';
+    const older = '2028-02-27';
+    const oldCreated = new Date('2028-02-20T00:00:00Z');
+    const newCreated = new Date('2028-02-21T00:00:00Z');
+    const defaults = { userId: firstUserId, title: 'Tarefa fictícia', date: yesterday, createdAt: oldCreated };
+    await prisma.task.createMany({
+      data: [
+        { ...defaults, id: 'oldest-date', date: older },
+        { ...defaults, id: 'yesterday-c' },
+        { ...defaults, id: 'yesterday-b', createdAt: newCreated },
+        { ...defaults, id: 'yesterday-a', createdAt: newCreated },
+        { ...defaults, id: 'other-account', userId: secondUserId },
+        { ...defaults, id: 'done', completed: true },
+        { ...defaults, id: 'cancelled', status: 'CANCELLED' },
+        { ...defaults, id: 'related-goal', goalId: goal.id },
+        { ...defaults, id: 'related-milestone', milestoneId: 'fixture-milestone' },
+        { ...defaults, id: 'related-routine', routineId: 'fixture-routine' },
+        { ...defaults, id: 'inbox', date: null },
+        { ...defaults, id: 'today', date: day, completed: true, status: 'COMPLETED' },
+      ],
+    });
+
+    const ids = (items: { id: string }[]) => items.map(item => item.id);
+    const original = await service.findPersonal(firstUserId, day);
+    assert.deepEqual(ids(original.inbox), ['inbox']);
+    assert.deepEqual(ids(original.upcoming), ['today']);
+    assert.equal(original.upcoming[0].completed, true);
+    assert.deepEqual(ids(original.overdue), ['oldest-date', 'yesterday-a', 'yesterday-b', 'yesterday-c']);
+    assert.equal('overdueTotal' in original, false);
+    assert.deepEqual(ids((await service.findPersonal(secondUserId, day)).overdue), ['other-account']);
+    await assert.rejects(service.findPersonal(firstUserId, '2027-02-29'), BadRequestException);
+
+    await prisma.task.createMany({
+      data: Array.from({ length: 196 }, (_, index) => ({
+        ...defaults, id: 'later-' + String(index).padStart(3, '0'),
+      })),
+    });
+    const atLimit = await service.findPersonal(firstUserId, day);
+    assert.equal(atLimit.overdue.length, 200);
+    assert.equal('overdueTotal' in atLimit, false);
+
+    await prisma.task.create({ data: { ...defaults, id: 'overflow' } });
+    const limited = await service.findPersonal(firstUserId, day);
+    assert.equal(limited.overdue.length, 200);
+    assert.equal(limited.overdueTotal, 201);
+    assert.deepEqual(ids(limited.overdue.slice(0, 3)), ['oldest-date', 'yesterday-a', 'yesterday-b']);
+    assert.deepEqual(ids(limited.inbox), ['inbox']);
+    assert.deepEqual(ids(limited.upcoming), ['today']);
+  } finally {
+    await prisma.$disconnect();
+    for (const file of await readdir(directory)) await unlink(join(directory, file));
+    await rmdir(directory);
+  }
 });
 
 test('triage and completion use absolute states with a scoped write', async () => {

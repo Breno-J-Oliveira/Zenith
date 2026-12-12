@@ -31,9 +31,16 @@ interface Briefing {
 interface PersonalTasks {
   inbox: Task[];
   upcoming: Task[];
+  overdue: Task[];
+  overdueTotal?: number;
 }
 
 type Filter = 'all' | TodayItem['type'];
+type PersonalTaskChange = { date: string | null } | { completed: boolean };
+interface ActionError {
+  message: string;
+  change?: PersonalTaskChange;
+}
 
 const filters: { value: Filter; label: string }[] = [
   { value: 'all', label: 'Todos' },
@@ -48,12 +55,17 @@ function withSavedTask(tasks: Task[], saved: Task): Task[] {
     : [saved, ...tasks];
 }
 
+function isOverdue(task: Task, today: string): boolean {
+  return !!task.date && task.date < today && !task.completed && task.status === 'ACTIVE';
+}
+
 function HojePageContent() {
   const searchParams = useSearchParams();
   const [now, setNow] = useState(() => new Date());
   const today = getCivilDate(now);
   const [events, setEvents] = useState<CalendarEvent[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
+  const [overdueRemaining, setOverdueRemaining] = useState(0);
   const [calendarLoading, setCalendarLoading] = useState(true);
   const [tasksLoading, setTasksLoading] = useState(true);
   const [calendarError, setCalendarError] = useState(false);
@@ -63,9 +75,10 @@ function HojePageContent() {
   const [briefingError, setBriefingError] = useState(false);
   const [filter, setFilter] = useState<Filter>('all');
   const [pendingIds, setPendingIds] = useState<string[]>([]);
-  const [actionErrors, setActionErrors] = useState<Record<string, string>>({});
+  const [actionErrors, setActionErrors] = useState<Record<string, ActionError | undefined>>({});
   const [notice, setNotice] = useState('');
-  const [focusTarget, setFocusTarget] = useState<'today' | 'completed' | 'upcoming' | null>(null);
+  const [focusTarget, setFocusTarget] = useState<'today' | 'completed' | 'upcoming' | 'inbox' | null>(null);
+  const inboxHeading = useRef<HTMLHeadingElement>(null);
   const todayHeading = useRef<HTMLHeadingElement>(null);
   const completedHeading = useRef<HTMLHeadingElement>(null);
   const upcomingHeading = useRef<HTMLHeadingElement>(null);
@@ -101,9 +114,10 @@ function HojePageContent() {
     setTasksLoading(true);
     setTasksError(false);
     apiGet<PersonalTasks>('/tasks/personal', { params: { from: today }, signal: controller.signal })
-      .then(({ inbox, upcoming }) => {
+      .then(({ inbox, upcoming, overdue = [], overdueTotal }) => {
         if (controller.signal.aborted) return;
-        let current = [...inbox, ...upcoming];
+        let current = [...inbox, ...upcoming, ...overdue];
+        setOverdueRemaining(Math.max(0, (overdueTotal ?? overdue.length) - overdue.length));
         for (const task of savedDuringRead.values()) current = withSavedTask(current, task);
         setTasks(current);
       })
@@ -132,10 +146,8 @@ function HojePageContent() {
 
   useEffect(() => {
     if (!focusTarget) return;
-    const target = focusTarget === 'today' ? todayHeading
-      : focusTarget === 'completed' ? completedHeading
-      : upcomingHeading;
-    target.current?.focus();
+    const targets = { today: todayHeading, completed: completedHeading, upcoming: upcomingHeading, inbox: inboxHeading };
+    (targets[focusTarget].current ?? todayHeading.current)?.focus();
     setFocusTarget(null);
   }, [focusTarget]);
 
@@ -144,33 +156,38 @@ function HojePageContent() {
     setTasks((current) => withSavedTask(current, task));
   }
 
-  async function changeTask(task: Task, change: { date: string } | { completed: boolean }) {
+  async function changeTask(task: Task, change: PersonalTaskChange) {
     if (pending.current.has(task.id)) return;
     pending.current.add(task.id);
     setPendingIds([...pending.current]);
-    setActionErrors((errors) => ({ ...errors, [task.id]: '' }));
+    setActionErrors((errors) => ({ ...errors, [task.id]: undefined }));
     setNotice('');
 
     try {
+      const wasOverdue = isOverdue(task, today);
       const saved = await apiPatch<Task>(`/tasks/personal/${encodeURIComponent(task.id)}`, change);
       savePersonalTask(saved);
+      if (wasOverdue && overdueRemaining > 0) setRetry((value) => value + 1);
       if ('date' in change) {
-        if (saved.date === getCivilDate()) {
+        if (!saved.date) {
+          setFocusTarget('inbox');
+          setNotice('Tarefa devolvida à caixa de entrada.');
+        } else if (saved.date === getCivilDate()) {
           setFilter('all');
           setFocusTarget('today');
           setNotice('Tarefa planejada para hoje.');
         } else {
           setFocusTarget('upcoming');
-          setNotice(`Tarefa planejada para ${formatTaskDate(saved.date || change.date)}.`);
+          setNotice(`Tarefa planejada para ${formatTaskDate(saved.date)}.`);
         }
       } else {
-        setFocusTarget(saved.completed ? 'completed' : 'today');
+        setFocusTarget(saved.completed && !wasOverdue ? 'completed' : 'today');
         setNotice(saved.completed ? 'Tarefa concluída.' : 'Tarefa devolvida aos pendentes.');
       }
     } catch {
       setActionErrors((errors) => ({
         ...errors,
-        [task.id]: 'Não foi possível confirmar a alteração. Tente novamente.',
+        [task.id]: { message: 'Não foi possível confirmar a alteração. Tente novamente.', change },
       }));
     } finally {
       pending.current.delete(task.id);
@@ -182,7 +199,7 @@ function HojePageContent() {
     if (calendarLoading || pending.current.has(item.sourceId)) return;
     pending.current.add(item.sourceId);
     setPendingIds([...pending.current]);
-    setActionErrors((errors) => ({ ...errors, [item.sourceId]: '' }));
+    setActionErrors((errors) => ({ ...errors, [item.sourceId]: undefined }));
     try {
       const saved = await apiPatch<Task>(`/tasks/${encodeURIComponent(item.sourceId)}/toggle`);
       setEvents((current) => current.map((event) =>
@@ -191,7 +208,7 @@ function HojePageContent() {
     } catch {
       setActionErrors((errors) => ({
         ...errors,
-        [item.sourceId]: 'Não foi possível alterar a tarefa. Tente novamente.',
+        [item.sourceId]: { message: 'Não foi possível alterar a tarefa. Tente novamente.' },
       }));
     } finally {
       pending.current.delete(item.sourceId);
@@ -203,6 +220,9 @@ function HojePageContent() {
   const upcoming = tasks
     .filter((task) => task.date && task.date > today)
     .sort((a, b) => a.date!.localeCompare(b.date!));
+  const overdue = tasks
+    .filter((task) => isOverdue(task, today))
+    .sort((a, b) => a.date!.localeCompare(b.date!) || b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id));
   const personalToday = tasks.filter((task) => task.date === today);
   const personalIds = new Set(tasks.map((task) => task.id));
   const items: TodayItem[] = [
@@ -258,7 +278,7 @@ function HojePageContent() {
             </button>
           )}
         </div>
-        {error && <p role="alert" className="mt-2 text-sm text-[var(--color-danger)]">{error}</p>}
+        {error && <p role="alert" className="mt-2 text-sm text-[var(--color-danger)]">{error.message}</p>}
       </li>
     );
   }
@@ -276,7 +296,7 @@ function HojePageContent() {
         </header>
 
         <section className="card p-4 sm:p-5 space-y-4" aria-labelledby="inbox-heading">
-          <h2 id="inbox-heading" className="font-orbitron text-base font-bold">Caixa de entrada</h2>
+          <h2 id="inbox-heading" ref={inboxHeading} tabIndex={-1} className="font-orbitron text-base font-bold">Caixa de entrada</h2>
           <CaptureForm
             autoFocus={searchParams.get('new') === 'true'}
             onSaved={(task) => {
@@ -310,12 +330,74 @@ function HojePageContent() {
                     busy={pendingIds.includes(task.id)}
                     onPlan={(item, date) => void changeTask(item, { date })}
                   />
-                  {actionErrors[task.id] && <p role="alert" className="text-sm text-[var(--color-danger)]">{actionErrors[task.id]}</p>}
+                  {actionErrors[task.id] && <p role="alert" className="text-sm text-[var(--color-danger)]">{actionErrors[task.id]?.message}</p>}
                 </li>
               ))}
             </ul>
           )}
         </section>
+
+        {overdue.length > 0 && (
+          <section className="card space-y-3 p-4 sm:p-5" aria-labelledby="overdue-heading">
+            <h2 id="overdue-heading" tabIndex={-1} className="font-orbitron text-base font-bold">Atrasadas</h2>
+            {overdueRemaining > 0 && (
+              <p className="text-sm text-[var(--color-text-dim)]">
+                Exibindo {overdue.length} de {overdue.length + overdueRemaining} tarefas atrasadas.
+              </p>
+            )}
+            <ul className="divide-y divide-[var(--border-subtle)]">
+              {overdue.map((task) => {
+                const busy = pendingIds.includes(task.id);
+                const error = actionErrors[task.id];
+                return (
+                  <li key={task.id} className="min-w-0 space-y-2 py-3">
+                    <div className="flex flex-wrap justify-between gap-x-4 gap-y-1">
+                      <p className="min-w-0 basis-32 flex-1 break-words font-medium">{task.title}</p>
+                      <time dateTime={task.date} className="text-sm text-[var(--color-text-dim)]">{formatTaskDate(task.date!)}</time>
+                    </div>
+                    <PlanActions task={task} today={today} busy={busy} onPlan={(item, date) => void changeTask(item, { date })} />
+                    <div className="flex flex-wrap gap-2 text-sm">
+                      <button
+                        type="button"
+                        className="btn btn-secondary min-h-11"
+                        aria-label={`Concluir: ${task.title}`}
+                        disabled={busy}
+                        onClick={() => void changeTask(task, { completed: true })}
+                      >
+                        Concluir
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary min-h-11"
+                        aria-label={`Devolver à caixa: ${task.title}`}
+                        disabled={busy}
+                        onClick={() => void changeTask(task, { date: null })}
+                      >
+                        Devolver à caixa
+                      </button>
+                    </div>
+                    {error && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p role="alert" className="text-sm text-[var(--color-danger)]">{error.message}</p>
+                        {error.change && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary min-h-11"
+                            aria-label={`Tentar novamente: ${task.title}`}
+                            disabled={busy}
+                            onClick={() => { if (error.change) void changeTask(task, error.change); }}
+                          >
+                            Tentar novamente
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
 
         <section aria-labelledby="today-agenda-heading" className="space-y-3">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -387,7 +469,7 @@ function HojePageContent() {
                     busy={pendingIds.includes(task.id)}
                     onPlan={(item, date) => void changeTask(item, { date })}
                   />
-                  {actionErrors[task.id] && <p role="alert" className="text-sm text-[var(--color-danger)]">{actionErrors[task.id]}</p>}
+                  {actionErrors[task.id] && <p role="alert" className="text-sm text-[var(--color-danger)]">{actionErrors[task.id]?.message}</p>}
                 </li>
               ))}
             </ul>

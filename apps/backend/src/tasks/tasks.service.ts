@@ -10,6 +10,7 @@ import {
 const PERSONAL_TASK = { goalId: null, milestoneId: null, routineId: null } as const;
 const REQUEST_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MAX_TITLE_LENGTH = 200;
+const MAX_OVERDUE_TASKS = 200;
 
 function isCivilDate(value: unknown): value is string {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000')) {
@@ -77,20 +78,31 @@ export class TasksService {
     }
   }
 
-  async findPersonal(userId: string, from: unknown): Promise<{ inbox: Task[]; upcoming: Task[] }> {
+  async findPersonal(userId: string, from: unknown): Promise<{
+    inbox: Task[];
+    upcoming: Task[];
+    overdue: Task[];
+    overdueTotal?: number;
+  }> {
     if (!isCivilDate(from)) throw new BadRequestException('A data inicial deve ser válida no formato AAAA-MM-DD.');
 
-    const records = await this.prisma.task.findMany({
-      where: {
-        userId,
-        ...PERSONAL_TASK,
-        OR: [
-          { date: null, status: 'ACTIVE', completed: false },
-          { date: { gte: from } },
-        ],
-      },
-      orderBy: [{ date: 'asc' }, { createdAt: 'desc' }, { id: 'asc' }],
-    });
+    const scope = { userId, ...PERSONAL_TASK };
+    const orderBy: Prisma.TaskOrderByWithRelationInput[] = [{ date: 'asc' }, { createdAt: 'desc' }, { id: 'asc' }];
+    const overdueWhere = { ...scope, status: 'ACTIVE', completed: false, date: { lt: from } };
+    const [records, overdueRecords, overdueTotal] = await this.prisma.$transaction([
+      this.prisma.task.findMany({
+        where: {
+          ...scope,
+          OR: [
+            { date: null, status: 'ACTIVE', completed: false },
+            { date: { gte: from } },
+          ],
+        },
+        orderBy,
+      }),
+      this.prisma.task.findMany({ where: overdueWhere, orderBy, take: MAX_OVERDUE_TASKS }),
+      this.prisma.task.count({ where: overdueWhere }),
+    ]);
 
     const inbox: Task[] = [];
     const upcoming: Task[] = [];
@@ -98,7 +110,12 @@ export class TasksService {
       const list = record.date === null ? inbox : upcoming;
       list.push(this.toTask(record));
     }
-    return { inbox, upcoming };
+    return {
+      inbox,
+      upcoming,
+      overdue: overdueRecords.map(record => this.toTask(record)),
+      ...(overdueTotal > MAX_OVERDUE_TASKS && { overdueTotal }),
+    };
   }
 
   async updatePersonal(userId: string, id: string, body: unknown): Promise<Task> {
