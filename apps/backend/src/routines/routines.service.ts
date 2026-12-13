@@ -1,5 +1,5 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
 import { addCivilDays, getCivilDate } from '../../../../packages/shared/src/civil-date';
 import { PrismaService } from '../prisma.service';
 import { occursOn } from './occurs-on';
@@ -61,9 +61,15 @@ export class RoutinesService {
   }
 
   async remove(userId: string, id: string): Promise<void> {
-    await this.findOne(userId, id); // ownership
-    await this.prisma.task.deleteMany({ where: { userId, routineId: id } });
-    await this.prisma.routine.delete({ where: { id } });
+    const today = getCivilDate();
+    await this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.routine.deleteMany({ where: { id, userId } });
+      if (!count) throw new NotFoundException(`Routine ${id} not found`);
+
+      await tx.task.deleteMany({
+        where: { userId, routineId: id, date: { gte: today }, completed: false, status: { not: 'COMPLETED' } },
+      });
+    });
   }
 
   async ensureUpcoming(userId: string, days = 7): Promise<{ created: number }> {
@@ -72,15 +78,14 @@ export class RoutinesService {
     const routines = await this.findAll(userId, { active: true });
     let created = 0;
     for (const routine of routines) {
-      created += (await this.generateOccurrences(userId, routine, days, today)).length;
+      created += (await this.generateForRoutine(userId, routine.id, days, today, true)).length;
     }
     return { created };
   }
 
   async generateTasks(userId: string, routineId: string, days: number = 7): Promise<Task[]> {
     this.validateDays(days);
-    const routine = await this.findOne(userId, routineId); // ownership
-    return this.generateOccurrences(userId, routine, days, getCivilDate());
+    return this.generateForRoutine(userId, routineId, days, getCivilDate(), false);
   }
 
   private validateDays(days: number) {
@@ -89,7 +94,35 @@ export class RoutinesService {
     }
   }
 
-  private async generateOccurrences(userId: string, routine: Routine, days: number, from: string): Promise<Task[]> {
+  private async generateForRoutine(
+    userId: string,
+    routineId: string,
+    days: number,
+    from: string,
+    activeOnly: boolean,
+  ): Promise<Task[]> {
+    return this.prisma.$transaction(async (tx) => {
+      // SQLite serializa as escritas. Adquire a trava antes de ler a série e as tarefas.
+      const { count } = await tx.routine.updateMany({
+        where: { id: routineId, userId, ...(activeOnly && { active: true }) },
+        data: { id: routineId },
+      });
+      if (!count) {
+        if (activeOnly) return []; // A série pode ter sido pausada ou excluída.
+        throw new NotFoundException(`Routine ${routineId} not found`);
+      }
+      const routine = await tx.routine.findUniqueOrThrow({ where: { id: routineId } });
+      return this.generateOccurrences(tx, userId, this.toRoutine(routine), days, from);
+    });
+  }
+
+  private async generateOccurrences(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    routine: Routine,
+    days: number,
+    from: string,
+  ): Promise<Task[]> {
     const tasks: Task[] = [];
     const routineId = routine.id;
     const occurrencePrefix = `routine-occurrence-${routineId}-`;
@@ -100,7 +133,7 @@ export class RoutinesService {
 
       // A data no ID é a data original da série e não muda ao reagendar.
       const id = `${occurrencePrefix}${dateStr}`;
-      const existing = await this.prisma.task.findFirst({
+      const existing = await tx.task.findFirst({
         where: {
           userId,
           routineId,
@@ -114,32 +147,20 @@ export class RoutinesService {
       });
       if (existing) continue;
 
-      try {
-        const record = await this.prisma.task.create({
-          data: {
-            id,
-            userId,
-            routineId,
-            title: routine.title,
-            date: dateStr,
-            status: 'ACTIVE',
-            completed: false,
-            time: routine.time,
-            duration: routine.duration,
-          },
-        });
-        tasks.push(this.toRoutineTask(record));
-      } catch (error) {
-        if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') {
-          throw error;
-        }
-        // Outro processo pode ter inserido a ocorrência após a consulta.
-        const concurrent = await this.prisma.task.findUnique({
-          where: { id, userId, routineId },
-          select: { id: true },
-        });
-        if (!concurrent) throw error;
-      }
+      const record = await tx.task.create({
+        data: {
+          id,
+          userId,
+          routineId,
+          title: routine.title,
+          date: dateStr,
+          status: 'ACTIVE',
+          completed: false,
+          time: routine.time,
+          duration: routine.duration,
+        },
+      });
+      tasks.push(this.toRoutineTask(record));
     }
 
     return tasks;
@@ -147,7 +168,7 @@ export class RoutinesService {
 
   async getGeneratedTasks(userId: string): Promise<Task[]> {
     const records = await this.prisma.task.findMany({
-      where: { userId, routineId: { not: null } },
+      where: { userId, routineId: { not: null }, status: { not: 'CANCELLED' } },
       orderBy: { date: 'asc' },
     });
     return records.map(r => this.toRoutineTask(r));
@@ -155,10 +176,23 @@ export class RoutinesService {
 
   async getTasksForDate(userId: string, date: string): Promise<Task[]> {
     const records = await this.prisma.task.findMany({
-      where: { userId, routineId: { not: null }, date },
+      where: { userId, routineId: { not: null }, date, status: { not: 'CANCELLED' } },
       orderBy: { time: 'asc' },
     });
     return records.map(r => this.toRoutineTask(r));
+  }
+
+  async skipOccurrence(userId: string, id: string): Promise<void> {
+    const where = { id, userId, routineId: { not: null } };
+    const { count } = await this.prisma.task.updateMany({
+      where: { ...where, completed: false, status: { not: 'COMPLETED' } },
+      data: { status: 'CANCELLED', completed: false },
+    });
+    if (count) return;
+
+    const occurrence = await this.prisma.task.findFirst({ where, select: { id: true } });
+    if (!occurrence) throw new NotFoundException('Ocorrência de rotina não encontrada.');
+    throw new ConflictException('Uma ocorrência concluída não pode ser pulada.');
   }
 
   async updateGeneratedTask(userId: string, id: string, updates: Partial<Task> & { time?: string }): Promise<Task | null> {

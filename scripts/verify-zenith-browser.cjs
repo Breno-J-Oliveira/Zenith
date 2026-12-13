@@ -793,6 +793,53 @@ async function verify() {
     assert.equal(importedOccurrences[0].routineId, importedRoutineId);
     assert.equal(importedOccurrences[0].time, '07:30');
     assert.equal(importedOccurrences[0].duration, 25);
+
+    await page.goto(web + '/hoje/');
+    const skip = page.getByRole('button', { name: 'Pular ocorrência: ' + generatedRoutineTitle });
+    await skip.focus();
+    const [skipResponse] = await Promise.all([
+      page.waitForResponse(response => response.url() === api + '/routines/occurrences/' + occurrenceId + '/skip'),
+      page.keyboard.press('Enter'),
+    ]);
+    assert.ok(skipResponse.ok());
+    await page.getByText('Ocorrência pulada.', { exact: true }).waitFor();
+    await page.reload();
+    await page.getByRole('heading', { name: 'Hoje', exact: true }).waitFor();
+    const skipped = await request(api + '/tasks/' + occurrenceId, { token: ownerToken });
+    assert.equal(skipped.status, 'CANCELLED');
+    await request(ensureRoutineUrl, { body: {}, token: ownerToken });
+    const calendarAfterSkip = await request(api + '/calendar?from=' + civilToday + '&to=' + civilToday, { token: ownerToken });
+    assert.ok(!calendarAfterSkip.some(event => event.sourceId === occurrenceId));
+    assert.equal(await skip.count(), 0);
+
+    const futureOccurrences = importedData.data.tasks.filter(record =>
+      record.routineId === dailyRoutine.id && record.date > civilToday);
+    assert.ok(futureOccurrences.length >= 2);
+    const [toComplete, toRemove] = futureOccurrences;
+    const completed = await fetch(api + '/tasks/' + toComplete.id + '/toggle', {
+      method: 'PATCH', headers: { Authorization: 'Bearer ' + ownerToken },
+      signal: AbortSignal.timeout(15_000),
+    });
+    assert.ok(completed.ok);
+    assert.equal((await completed.json()).completed, true);
+    await page.goto(web + '/rotinas/');
+    const routineCard = page.getByRole('listitem').filter({
+      has: page.getByRole('heading', { name: generatedRoutineTitle, exact: true }),
+    });
+    page.once('dialog', async dialog => {
+      assert.match(dialog.message(), /concluídas e as de datas anteriores ficam no histórico/);
+      await dialog.accept();
+    });
+    const [removeResponse] = await Promise.all([
+      page.waitForResponse(response => response.url() === api + '/routines/' + dailyRoutine.id &&
+        response.request().method() === 'DELETE'),
+      routineCard.getByRole('button', { name: 'Excluir', exact: true }).click(),
+    ]);
+    assert.equal(removeResponse.status(), 204);
+    await routineCard.waitFor({ state: 'hidden' });
+    assert.equal((await request(api + '/tasks/' + toComplete.id, { token: ownerToken })).completed, true);
+    await request(api + '/tasks/' + toRemove.id, { token: ownerToken, expected: 404 });
+
     const signedOutToken = (await context.cookies()).find(cookie => cookie.name === 'zenith_access')?.value;
     assert.ok(signedOutToken, 'O logout deve ser verificado com a sessão que estava ativa');
     await page.getByRole('button', { name: 'Menu da conta' }).click();

@@ -238,7 +238,7 @@ function RoutineContent() {
                       </button>
                       <button type="button" className="btn btn-ghost min-h-11 hover:text-[var(--color-danger)]" disabled={busy}
                         onClick={() => {
-                          if (!window.confirm(`Excluir “${routine.title}” e as tarefas vinculadas a ela, incluindo as concluídas?`)) return;
+                          if (!window.confirm(`Excluir “${routine.title}”? As ocorrências pendentes de hoje em diante serão removidas. As ocorrências concluídas e as de datas anteriores ficam no histórico.`)) return;
                           void runAction(routine.id, 'Excluindo…', async () => {
                             await apiDelete(`/routines/${routine.id}`);
                             setRoutines(current => current.filter(item => item.id !== routine.id));

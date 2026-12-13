@@ -44,6 +44,12 @@ export class RoutinesController {
     await this.routinesService.remove(user.id, id);
   }
 
+  @Patch('occurrences/:id/skip')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async skipOccurrence(@CurrentUser() user: ZenithUser, @Param('id') id: string) {
+    await this.routinesService.skipOccurrence(user.id, id);
+  }
+
   @Post('ensure-upcoming')
   @HttpCode(HttpStatus.OK)
   ensureUpcoming(@CurrentUser() user: ZenithUser) {

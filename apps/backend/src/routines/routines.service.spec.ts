@@ -128,6 +128,7 @@ test('gera sete dias para rotinas ativas da conta, sem duplicar em chamadas sequ
   assert.deepEqual(generated.map(task => task.routineId), Array(7).fill(active.id));
   assert.deepEqual(generated.map(task => task.date), Array.from({ length: 7 }, (_, i) => addCivilDays(getCivilDate(), i)));
   assert.equal(await prisma.task.count({ where: { routineId: { in: [inactive.id, otherAccount.id] } } }), 0);
+  assert.equal((await parallel.generateTasks(ownerId, inactive.id, 1)).length, 1);
 });
 
 test('recusa quantidade de dias fora do limite ou malformada sem gravar', async () => {
@@ -141,4 +142,70 @@ test('recusa quantidade de dias fora do limite ou malformada sem gravar', async 
   }
   assert.equal(await prisma.task.count({ where: { routineId: routine.id } }), 0);
   assert.equal((await controller.generateTasks(owner, routine.id, '31')).length, 31);
+});
+
+test('excluir rotina preserva ocorrências passadas ou concluídas e remove pendências de hoje em diante', async () => {
+  const routine = await createDailyRoutine('Remoção segura');
+  const today = getCivilDate();
+  const [todayTask, tomorrowTask, futureTask] = await service.generateTasks(userId, routine.id, 3);
+  const pastTask = await prisma.task.create({
+    data: { userId, routineId: routine.id, title: 'Passada', date: addCivilDays(today, -1) },
+  });
+  await prisma.task.update({
+    where: { id: tomorrowTask.id },
+    data: { status: 'COMPLETED', completed: true },
+  });
+
+  await assert.rejects(service.remove('other-user', routine.id), { status: 404 });
+  await service.remove(userId, routine.id);
+
+  assert.equal(await prisma.routine.count({ where: { id: routine.id } }), 0);
+  const records = await prisma.task.findMany({ where: { routineId: routine.id }, orderBy: { date: 'asc' } });
+  assert.deepEqual(records.map(task => task.id), [pastTask.id, tomorrowTask.id]);
+  assert.equal(await prisma.task.count({ where: { id: { in: [todayTask.id, futureTask.id] } } }), 0);
+});
+
+test('excluir durante geração concorrente não deixa ocorrências pendentes órfãs', async () => {
+  const parallel = new RoutinesService(otherPrisma);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const routine = await createDailyRoutine('Exclusão concorrente');
+    const [generation, deletion] = await Promise.allSettled([
+      parallel.generateTasks(userId, routine.id, 7),
+      service.remove(userId, routine.id),
+    ]);
+    assert.equal(deletion.status, 'fulfilled');
+    if (generation.status === 'rejected') assert.equal(generation.reason.status, 404);
+    assert.equal(await prisma.task.count({ where: { routineId: routine.id } }), 0);
+  }
+});
+
+test('pular conserva o ID no banco, não reaparece ao gerar e protege concluídas', async () => {
+  const ownerId = 'routine-skip-test-user';
+  const owner = await prisma.user.create({
+    data: { id: ownerId, name: 'Teste de rotina', email: 'routine-skip@example.test' },
+  });
+  const routine = await service.create(owner.id, { title: 'Pular', frequency: 'daily', time: '09:00', duration: 30 });
+  const [skipped, completed] = await service.generateTasks(owner.id, routine.id, 2);
+  await prisma.task.update({
+    where: { id: completed.id },
+    data: { status: 'COMPLETED', completed: true },
+  });
+  const personal = await prisma.task.create({ data: { userId: owner.id, title: 'Tarefa pessoal' } });
+  const controller = new RoutinesController(service);
+
+  await assert.rejects(service.skipOccurrence(userId, skipped.id), { status: 404 });
+  await assert.rejects(controller.skipOccurrence(owner, personal.id), { status: 404 });
+  await assert.rejects(controller.skipOccurrence(owner, completed.id), { status: 409 });
+  await controller.skipOccurrence(owner, skipped.id);
+  await controller.skipOccurrence(owner, skipped.id);
+  await controller.ensureUpcoming(owner);
+  assert.deepEqual(await service.generateTasks(owner.id, routine.id, 7), []);
+
+  const where = { userId: owner.id, routineId: routine.id, date: skipped.date };
+  const day = await prisma.task.findMany({ where, select: { id: true, status: true, completed: true } });
+  assert.deepEqual(day, [{ id: skipped.id, status: 'CANCELLED', completed: false }]);
+  assert.deepEqual(await service.getTasksForDate(owner.id, skipped.date!), []);
+  const generated = await service.getGeneratedTasks(owner.id);
+  assert.equal(generated.length, 6);
+  assert.equal(generated.find(task => task.id === completed.id)?.status, 'COMPLETED');
 });

@@ -215,20 +215,28 @@ function HojePageContent() {
     }
   }
 
-  async function toggleCalendarItem(item: TodayItem) {
+  async function changeCalendarItem(item: TodayItem, skip = false) {
     if (calendarLoading || pending.current.has(item.sourceId)) return;
     pending.current.add(item.sourceId);
     setPendingIds([...pending.current]);
     setActionErrors((errors) => ({ ...errors, [item.sourceId]: undefined }));
     try {
-      const saved = await apiPatch<Task>(`/tasks/${encodeURIComponent(item.sourceId)}/toggle`);
-      setEvents((current) => current.map((event) =>
-        event.sourceId === saved.id ? { ...event, done: saved.completed } : event,
-      ));
+      const id = encodeURIComponent(item.sourceId);
+      if (skip) {
+        await apiPatch(`/routines/occurrences/${id}/skip`);
+        setEvents(current => current.filter(event => event.sourceId !== item.sourceId));
+        setFocusTarget('today');
+        setNotice('Ocorrência pulada.');
+      } else {
+        const saved = await apiPatch<Task>(`/tasks/${id}/toggle`);
+        setEvents(current => current.map(event =>
+          event.sourceId === saved.id ? { ...event, done: saved.completed } : event,
+        ));
+      }
     } catch {
       setActionErrors((errors) => ({
         ...errors,
-        [item.sourceId]: { message: 'Não foi possível alterar a tarefa. Tente novamente.' },
+        [item.sourceId]: { message: skip ? 'Não foi possível pular a ocorrência. Tente novamente.' : 'Não foi possível alterar a tarefa. Tente novamente.' },
       }));
     } finally {
       pending.current.delete(item.sourceId);
@@ -292,9 +300,17 @@ function HojePageContent() {
               aria-label={`${action}: ${item.title}`}
               onClick={() => item.personal
                 ? void changeTask(item.personal, { completed: !item.done })
-                : void toggleCalendarItem(item)}
+                : void changeCalendarItem(item)}
             >
               {action}
+            </button>
+          )}
+          {item.type === 'routine' && !item.done && (
+            <button type="button" className="btn btn-ghost min-h-11 shrink-0"
+              disabled={busy || calendarLoading}
+              aria-label={`Pular ocorrência: ${item.title}`}
+              onClick={() => void changeCalendarItem(item, true)}>
+              Pular
             </button>
           )}
         </div>
