@@ -692,14 +692,17 @@ async function verify() {
       buffer: Buffer.alloc(20 * 1024 * 1024 + 1),
     });
     await page.getByText('Escolha um arquivo de até 20 MiB.').waitFor();
-    const csvTitle = 'Base fictícia, com vírgula';
+    const csvTitle = '=Base fictícia, com vírgula';
     const csvValue = 'Linha com "aspas", e vírgula\nsegundo trecho';
+    const csvTextHeader = '@Rótulo';
+    const csvTextValue = '+texto';
     const csvRow = randomUUID();
     const csvFixture = {
       name: 'base-ficticia.csv',
       mimeType: 'text/csv',
       buffer: Buffer.from('# Zenith export\r\n## ' + csvTitle +
-        '\r\nid,order,Descrição\r\n' + csvRow + ',0,"' + csvValue.replaceAll('"', '""') + '"\r\n'),
+        '\r\nid,order,Descrição,' + csvTextHeader + '\r\n' + csvRow +
+        ',0,"' + csvValue.replaceAll('"', '""') + '",' + csvTextValue + '\r\n'),
     };
     const csvPreview = await previewImport(csvFixture);
     assert.equal(csvPreview.counts.rows, 1);
@@ -732,12 +735,18 @@ async function verify() {
     const csvStream = await csvDownload.createReadStream();
     const csvChunks = [];
     for await (const chunk of csvStream) csvChunks.push(chunk);
-    await importCsvFixture({ ...csvFixture, buffer: Buffer.concat(csvChunks) });
+    const exportedCsv = Buffer.concat(csvChunks);
+    assert.ok(exportedCsv.includes(Buffer.from(`##,"'${csvTitle}"`)));
+    assert.ok(exportedCsv.includes(Buffer.from(`,'${csvTextHeader}`)));
+    assert.ok(exportedCsv.includes(Buffer.from(`,'${csvTextValue}`)));
+    await importCsvFixture({ ...csvFixture, buffer: exportedCsv });
     const { data: checkedData } = await request(api + '/export/json', { token: ownerToken });
     const csvBase = checkedData.databases.find(database => database.title === csvTitle);
     assert.equal(csvBase.rows.length, 1, 'Importar o CSV novamente deve manter uma linha');
     const description = csvBase.properties.find(property => property.name === 'Descrição');
     assert.equal(JSON.parse(csvBase.rows[0].values)[description.id], csvValue);
+    const textProperty = csvBase.properties.find(property => property.name === csvTextHeader);
+    assert.equal(JSON.parse(csvBase.rows[0].values)[textProperty.id], csvTextValue);
     const importedRoutineId = randomUUID();
     const importedOccurrenceId = randomUUID();
     let portableRoutine = {

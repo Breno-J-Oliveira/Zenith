@@ -141,3 +141,72 @@ test('reimporting in the same base preserves existing typed values and refuses a
   assert.match(rejected.errors[0], /células tipadas/);
   assert.deepEqual(JSON.parse((await prisma.row.findUniqueOrThrow({ where: { id: row.id } })).values), contents);
 });
+
+
+test('marks formula-like cells and preserves their literal values on reimport', async () => {
+  const title = '=Base de exemplos';
+  const column = '@Nome fictício';
+  const cells = [
+    '=HYPERLINK("https://example.invalid","Exemplo")',
+    '+1+1',
+    '-2',
+    '@SUM(A1)',
+    '\tEntrada',
+    '\rEntrada',
+    "'=A1",
+    "''+1",
+    "D'água",
+    'vírgula, "aspas" e\nquebra de linha',
+  ];
+  const database = await prisma.database.create({
+    data: {
+      userId: source,
+      title,
+      properties: { create: { name: column, type: 'text' } },
+    },
+    include: { properties: true },
+  });
+  await prisma.row.createMany({
+    data: cells.map((value, order) => ({
+      id: order === 0 ? '=identificador' : `formula-fixture-${order}`,
+      databaseId: database.id,
+      order,
+      values: JSON.stringify({ [database.properties[0].id]: value }),
+    })),
+  });
+
+  const csv = await new ExportService(prisma).exportAllAsCsv(source);
+  assert.ok(csv.includes("##,'=Base de exemplos\n"));
+  assert.ok(csv.includes("id,order,'@Nome fictício\n"));
+  assert.ok(csv.includes(`'=identificador,0,"'=HYPERLINK(""https://example.invalid"",""Exemplo"")"`));
+  assert.ok(csv.includes("formula-fixture-1,1,'+1+1\n"));
+  assert.ok(csv.includes('formula-fixture-2,2,-2\n'));
+  assert.ok(csv.includes("formula-fixture-3,3,'@SUM(A1)\n"));
+  assert.ok(csv.includes("formula-fixture-4,4,'\tEntrada\n"));
+  assert.ok(csv.includes(`formula-fixture-5,5,"'\rEntrada"\n`));
+  assert.ok(csv.includes("formula-fixture-6,6,''=A1\n"));
+  assert.ok(csv.includes("formula-fixture-7,7,'''+1\n"));
+  assert.ok(csv.includes("formula-fixture-8,8,D'água\n"));
+  assert.ok(csv.includes('formula-fixture-9,9,"vírgula, ""aspas"" e\nquebra de linha"\n'));
+
+  const result = await importer.importFile(target, Buffer.from(csv), 'protegido.csv', 'text/csv');
+  assert.equal(result.success, true);
+  const restored = await prisma.database.findFirstOrThrow({
+    where: { userId: target, title },
+    include: { properties: true, rows: { orderBy: { order: 'asc' } } },
+  });
+  assert.equal(restored.properties[0].name, column);
+  assert.deepEqual(restored.rows.map(row => JSON.parse(row.values)[restored.properties[0].id]), cells);
+});
+
+test('keeps literal apostrophes in legacy CSV without a protection marker', async () => {
+  const csv = "# Zenith export — databases tabulares\r\n## '=Legado\r\nid,order,'@Nome\r\nlegacy-prefix,1,'+literal\r\n";
+  const result = await importer.importFile(target, Buffer.from(csv), 'legado.csv', 'text/csv');
+  assert.equal(result.success, true);
+  const restored = await prisma.database.findFirstOrThrow({
+    where: { userId: target, title: "'=Legado" },
+    include: { properties: true, rows: true },
+  });
+  assert.equal(restored.properties[0].name, "'@Nome");
+  assert.equal(JSON.parse(restored.rows[0].values)[restored.properties[0].id], "'+literal");
+});

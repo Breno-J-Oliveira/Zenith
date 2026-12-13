@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService, MOCK_USER_ID } from '../prisma.service';
-import { csvField } from './zenith-csv';
+import { csvField, csvProtectionMarker } from './zenith-csv';
 import { exportPortableBlocks, PAGE_EXPORT_VERSION } from './zenith-page-transfer';
 
 /**
@@ -94,6 +94,7 @@ export class ExportService {
     });
 
     const lines: string[] = [];
+    lines.push(csvProtectionMarker);
     lines.push('# Zenith export — databases tabulares');
     lines.push(`# exportado em: ${new Date().toISOString()}`);
     lines.push('');
@@ -108,7 +109,7 @@ export class ExportService {
         let values: any = {};
         try { values = JSON.parse(row.values); } catch { /* ignore */ }
         const cells = [
-          row.id,
+          csvField(row.id),
           String(row.order),
           ...db.properties.map((p) => csvField(String(values[p.id] ?? ''))),
         ];

@@ -4,12 +4,27 @@ export interface CsvSection {
   rows: string[][];
 }
 
+export const csvProtectionMarker = '# Zenith CSV protection: 1';
+
+const formulaPrefix = /^[=+\-@\t\r]/;
+const escapedFormulaPrefix = /^'+[=+\-@\t\r]/;
+const decimal = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+
 export function csvField(value: string): string {
-  return /[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+  const isNumber = decimal.test(value) && Number.isFinite(Number(value));
+  // Double a literal apostrophe before a trigger so the marked format stays reversible.
+  const field = escapedFormulaPrefix.test(value) || (formulaPrefix.test(value) && !isNumber)
+    ? "'" + value
+    : value;
+  return /[",\r\n]/.test(field) ? `"${field.replace(/"/g, '""')}"` : field;
 }
+
 
 export function parseZenithCsv(input: string): CsvSection[] {
   const source = input.replace(/^\uFEFF/, '');
+  const firstBreak = source.search(/[\r\n]/);
+  const protectedCsv = source.slice(0, firstBreak < 0 ? source.length : firstBreak) === csvProtectionMarker;
+  const decode = (value: string) => protectedCsv && escapedFormulaPrefix.test(value) ? value.slice(1) : value;
   const sections: CsvSection[] = [];
   const titles = new Set<string>();
   let section: CsvSection | undefined;
@@ -29,19 +44,19 @@ export function parseZenithCsv(input: string): CsvSection[] {
   function endRecord() {
     record.push(field);
     if (record[0] === '##' && record.length === 2) {
-      beginSection(record[1]);
+      beginSection(decode(record[1]));
     } else if (record.length !== 1 || record[0].trim()) {
       if (!section) throw new Error('Esperava uma seção de base do Zenith.');
       if (!section.header.length) {
         if (record[0] !== 'id' || record[1] !== 'order') {
           throw new Error('Uma base está sem os cabeçalhos id e order.');
         }
-        section.header = record;
+        section.header = record.map(decode);
       } else {
         if (record.length !== section.header.length) {
           throw new Error('Uma linha tem um número de colunas diferente do cabeçalho.');
         }
-        section.rows.push(record);
+        section.rows.push(record.map(decode));
       }
     }
     record = [];
