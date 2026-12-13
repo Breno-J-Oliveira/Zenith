@@ -1,5 +1,36 @@
 # Preparação da beta do Zenith
 
+## Armazenamento dos uploads
+
+Defina `UPLOADS_DIR` como caminho absoluto e persistente antes de iniciar a API
+em produção. A inicialização exige essa variável. No desenvolvimento, o padrão
+é `apps/backend/uploads` na raiz do repositório, independente do diretório de execução.
+Inclua essa pasta no backup, junto do banco, e ensaie a restauração em fixture.
+O limite por conta é configurado por `UPLOADS_MAX_BYTES` (104857600) e
+`UPLOADS_MAX_FILES` (200). O limite por arquivo é 10 MiB.
+A cota usa serialização por conta no processo da API. Execute uma instância
+gravadora por diretório até existir coordenação compartilhada de cotas.
+PNG, JPEG, GIF, WebP e PDF são identificados pelo conteúdo. Arquivos antigos
+compatíveis continuam acessíveis com o nome anterior.
+
+## Limites HTTP da API
+
+A API aplica um orçamento por conta e família de rotas. As janelas padrão
+duram 60000 ms. Cada limite e janela pode ser configurado com um inteiro
+positivo nas variáveis abaixo.
+
+| Rotas | Configuração de requisições | Valor padrão | Configuração da janela em ms |
+| --- | --- | --- | --- |
+| `/uploads` e arquivos | `RATE_LIMIT_UPLOADS_REQUESTS` | 120 | `RATE_LIMIT_UPLOADS_WINDOW_MS` |
+| `/ai/*` | `RATE_LIMIT_AI_REQUESTS` | 20 | `RATE_LIMIT_AI_WINDOW_MS` |
+| `/chat/*` | `RATE_LIMIT_CHAT_REQUESTS` | 120 | `RATE_LIMIT_CHAT_WINDOW_MS` |
+| `/routines/:id/generate-tasks` | `RATE_LIMIT_ROUTINE_GENERATION_REQUESTS` | 30 | `RATE_LIMIT_ROUTINE_GENERATION_WINDOW_MS` |
+
+Ao ultrapassar o limite, a API responde com HTTP 429 e informa o tempo de
+espera no cabeçalho `Retry-After-<grupo>`. Os contadores ficam em memória por
+instância da API e reiniciam com o processo.
+
+
 ## Verificação de um candidato
 
 O workflow [Verificar Zenith](../.github/workflows/verify.yml) valida instalação

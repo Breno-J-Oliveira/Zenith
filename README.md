@@ -1,5 +1,10 @@
 # ✨ Zenith — Organização Pessoal com IA
 
+Em produção, configure `UPLOADS_DIR` com um caminho absoluto persistente.
+Em desenvolvimento, o padrão é `apps/backend/uploads` na raiz do repositório.
+As cotas por conta usam `UPLOADS_MAX_BYTES` (100 MiB) e
+`UPLOADS_MAX_FILES` (200). Consulte [a operação da beta](docs/M3-BETA.md).
+
 <p align="center">
   <img src="https://img.shields.io/badge/Next.js-14-000000?style=for-the-badge&logo=nextdotjs&logoColor=white" alt="Next.js">
   <img src="https://img.shields.io/badge/NestJS-E0234E?style=for-the-badge&logo=nestjs&logoColor=white" alt="NestJS">
