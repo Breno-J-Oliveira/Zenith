@@ -219,6 +219,11 @@ async function verify() {
 
     const capture = page.getByLabel('Captura rápida', { exact: true });
     await capture.fill(title);
+    const captureSave = page.getByRole('button', { name: 'Salvar na caixa', exact: true });
+    await page.keyboard.press('Tab');
+    assert.ok(await captureSave.evaluate(element => element === document.activeElement), 'Tab deve levar da captura ao botão de salvar.');
+    await page.keyboard.press('Shift+Tab');
+    assert.ok(await capture.evaluate(element => element === document.activeElement));
     await capture.press('Enter');
     await page.getByText('Não foi possível confirmar a captura. Seu texto foi mantido. Tente novamente.').waitFor();
     assert.equal(await capture.inputValue(), title);
@@ -239,9 +244,19 @@ async function verify() {
     const tomorrow = new Date(civilToday + 'T00:00:00Z');
     tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
     const tomorrowDate = tomorrow.toISOString().slice(0, 10);
+    const planToday = taskButton('Planejar para hoje');
+    const planTomorrow = taskButton('Planejar para amanhã');
+    await planToday.waitFor();
+    await capture.focus();
+    await page.keyboard.press('Tab');
+    assert.ok(await captureSave.evaluate(element => element === document.activeElement));
+    await page.keyboard.press('Tab');
+    assert.ok(await planToday.evaluate(element => element === document.activeElement), 'A primeira ação de planejamento deve ser Hoje.');
+    await page.keyboard.press('Tab');
+    assert.ok(await planTomorrow.evaluate(element => element === document.activeElement), 'A seguir, Tab deve alcançar Amanhã.');
     const [planned] = await Promise.all([
       page.waitForResponse(response => response.url() === api + '/tasks/personal/' + task.id && response.request().method() === 'PATCH'),
-      taskButton('Planejar para amanhã').click(),
+      page.keyboard.press('Enter'),
     ]);
     assert.equal(planned.status(), 200);
     assert.equal((await planned.json()).date, tomorrowDate);
@@ -251,6 +266,13 @@ async function verify() {
     assert.equal(await taskButton('Planejar para amanhã').count(), 0);
     await taskButton('Planejar para hoje').click();
     await taskButton('Concluir').click();
+    await taskButton('Desfazer').waitFor();
+    await taskButton('Desfazer').press('Enter');
+    await taskButton('Concluir').waitFor();
+    await page.reload();
+    await taskButton('Concluir').waitFor();
+    assert.equal(await taskButton('Desfazer').count(), 0);
+    await taskButton('Concluir').press('Enter');
     await taskButton('Desfazer').waitFor();
 
     const navigation = page.getByRole('navigation', { name: 'Navegação móvel' });
