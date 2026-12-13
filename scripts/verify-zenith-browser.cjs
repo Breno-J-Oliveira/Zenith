@@ -453,6 +453,51 @@ async function verify() {
     await page.getByRole('region', { name: 'Agenda do dia' }).getByText(title, { exact: true }).waitFor();
     await page.getByRole('button', { name: 'Grade', exact: true }).click();
     await page.getByText('✓ ' + title, { exact: true }).waitFor();
+    const editSchedule = name => page.getByRole('button', { name: 'Editar data e hora de ' + name, exact: true });
+    const scheduleEditor = page.getByRole('dialog', { name: 'Editar data e hora', exact: true });
+    const taskScheduleButton = editSchedule(title);
+    // Parte da grade e alcança o evento usando a ordem real do teclado.
+    let foundTask = false;
+    for (let step = 0; step < 60; step++) {
+      await page.keyboard.press('Tab');
+      if (await taskScheduleButton.evaluate(element => element === document.activeElement)) {
+        foundTask = true;
+        break;
+      }
+    }
+    assert.ok(foundTask, 'O evento da tarefa deve ser alcançável por Tab.');
+    await page.keyboard.press('Enter');
+    await scheduleEditor.waitFor();
+    await page.keyboard.press('Escape');
+    await scheduleEditor.waitFor({ state: 'hidden' });
+    await page.waitForFunction(name => document.activeElement?.getAttribute('aria-label') === name,
+      'Editar data e hora de ' + title);
+    await page.keyboard.press('Enter');
+    await scheduleEditor.getByLabel('Data', { exact: true }).fill(tomorrowDate);
+    const [personalMove] = await Promise.all([
+      page.waitForResponse(response => response.url() === api + '/tasks/personal/' + task.id && response.request().method() === 'PATCH'),
+      scheduleEditor.getByRole('button', { name: 'Salvar', exact: true }).press('Enter'),
+    ]);
+    assert.equal(personalMove.status(), 200);
+    await scheduleEditor.waitFor({ state: 'hidden' });
+
+    await page.reload();
+    assert.equal((await request(api + '/tasks/' + task.id, { token: ownerToken })).date, tomorrowDate);
+    await page.getByRole('button', { name: 'Grade', exact: true }).click();
+    const routineSchedule = editSchedule(generatedRoutineTitle).first();
+    await routineSchedule.press('Enter');
+    assert.equal(await scheduleEditor.getByLabel('Data', { exact: true }).inputValue(), civilToday);
+    await scheduleEditor.getByLabel('Hora', { exact: true }).fill('11:10');
+    const [routineMove] = await Promise.all([
+      page.waitForResponse(response => response.url() === api + '/calendar/reschedule' && response.request().method() === 'PATCH'),
+      scheduleEditor.getByRole('button', { name: 'Salvar', exact: true }).press('Enter'),
+    ]);
+    assert.equal(routineMove.status(), 200);
+    await scheduleEditor.waitFor({ state: 'hidden' });
+    await page.reload();
+    const eventsAfterMove = await request(api + '/calendar?from=' + civilToday + '&to=' + civilToday, { token: ownerToken });
+    assert.equal(eventsAfterMove.find(event => event.sourceId === occurrenceId).start.slice(11, 16), '11:10');
+
 
     await navigation.getByText('Mais', { exact: true }).click();
     await navigation.getByRole('link', { name: 'Páginas', exact: true }).click();

@@ -1,6 +1,7 @@
 'use client';
 
 import { CalendarView } from '../../components/calendar/CalendarView';
+import { EditCalendarEventDialog } from '../../components/calendar/EditCalendarEventDialog';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { CalendarDays, ChevronLeft, ChevronRight, Clock, List, Pencil, Plus } from 'lucide-react';
 import type { Appointment, CreateAppointmentDTO } from '@zenith/shared';
@@ -26,6 +27,9 @@ export default function CalendarioPage() {
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
   const [notice, setNotice] = useState('');
+  const [editing, setEditing] = useState<CalendarEvent>();
+  const editTrigger = useRef<HTMLElement>(null);
+  const viewTrigger = useRef<HTMLButtonElement>(null);
   const titleField = useRef<HTMLInputElement>(null);
   const formTrigger = useRef<HTMLButtonElement>(null);
 
@@ -51,6 +55,18 @@ export default function CalendarioPage() {
     if (next !== date || view !== 'agenda') setLoadState('loading');
     setDate(next);
     setView('agenda');
+  }
+
+  function openEdit(event: CalendarEvent, trigger: HTMLElement) {
+    editTrigger.current = trigger;
+    setNotice('');
+    setEditing(event);
+  }
+
+  function closeEdit() {
+    const trigger = editTrigger.current;
+    setEditing(undefined);
+    requestAnimationFrame(() => (trigger?.isConnected ? trigger : viewTrigger.current)?.focus());
   }
 
   function openForm(event?: CalendarEvent) {
@@ -158,7 +174,7 @@ export default function CalendarioPage() {
               { id: 'agenda', label: 'Agenda', Icon: List },
               { id: 'grid', label: 'Grade', Icon: CalendarDays },
             ] as const).map(({ id, label, Icon }) => (
-              <button key={id} type="button" aria-pressed={view === id}
+              <button key={id} ref={view === id ? viewTrigger : undefined} type="button" aria-pressed={view === id}
                 className={`inline-flex min-h-11 items-center gap-2 rounded-md px-3 text-sm font-semibold ${view === id ? 'bg-[var(--color-surface-3)]' : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-2)]'}`}
                 onClick={() => id === 'agenda' ? selectDate(date) : setView('grid')}>
                 <Icon size={16} aria-hidden="true" /> {label}
@@ -178,9 +194,21 @@ export default function CalendarioPage() {
           )}
         </div>
 
-        {notice && <p role="status" className="mb-4 rounded-md border border-[var(--border-default)] px-4 py-3">{notice}</p>}
+        <p role="status" className={notice ? 'mb-4 rounded-md border border-[var(--border-default)] px-4 py-3' : 'sr-only'}>{notice}</p>
 
-        {view === 'grid' ? <CalendarView date={date} onSelectDate={selectDate} onMessage={setNotice} /> : (
+        {editing && (
+          <EditCalendarEventDialog event={editing} onCancel={closeEdit} onSaved={message => {
+            setNotice(message);
+            setAttempt(previous => previous + 1);
+            closeEdit();
+          }} onOpenAppointment={() => {
+            setEditing(undefined);
+            selectDate(editing.start.slice(0, 10));
+            openForm(editing);
+          }} />
+        )}
+
+        {view === 'grid' ? <CalendarView date={date} revision={attempt} onSelectDate={selectDate} onEditEvent={openEdit} onMessage={setNotice} /> : (
           <section aria-label="Agenda do dia">
             <h2 className="mb-3 text-lg font-bold"><time dateTime={date}>{dateLabel.charAt(0).toUpperCase() + dateLabel.slice(1)}</time></h2>
             {loadState === 'loading' && <p role="status" className="py-4 text-[var(--color-text-secondary)]">Carregando agenda…</p>}
@@ -209,10 +237,16 @@ export default function CalendarioPage() {
                         {event.done && <span className="text-sm text-[var(--color-text-secondary)]">Concluída</span>}
                       </div>
                     </div>
-                    {event.type === 'appointment' && (
+                    {event.type === 'appointment' ? (
                       <button type="button" className="btn btn-ghost min-h-11 justify-self-start disabled:opacity-50"
                         aria-label={`Editar ${event.title}`} disabled={Boolean(form)} onClick={() => openForm(event)}>
                         <Pencil size={15} aria-hidden="true" /> Editar
+                      </button>
+                    ) : (
+                      <button type="button" className="btn btn-ghost min-h-11 justify-self-start disabled:opacity-50"
+                        aria-label={'Editar data e hora de ' + event.title} disabled={Boolean(form)}
+                        onClick={click => openEdit(event, click.currentTarget)}>
+                        <Pencil size={15} aria-hidden="true" /> Reagendar
                       </button>
                     )}
                   </li>

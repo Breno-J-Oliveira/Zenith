@@ -1,5 +1,5 @@
 import type { Task } from '@zenith/shared';
-import { apiGet } from '@/lib/api';
+import { apiGet, apiPatch, apiPut } from '@/lib/api';
 
 export interface CalendarEvent {
   id: string;
@@ -9,6 +9,7 @@ export interface CalendarEvent {
   type: 'task' | 'appointment' | 'routine';
   sourceId: string;
   done?: boolean;
+  personal?: boolean;
 }
 
 export async function loadCalendarEvents(from: string, to: string, signal?: AbortSignal) {
@@ -21,17 +22,34 @@ export async function loadCalendarEvents(from: string, to: string, signal?: Abor
   const scheduled = new Set<string>();
   const agenda = events.flatMap(event => {
     if (event.type === 'appointment') return [event];
-    if (taskById.get(event.sourceId)?.status === 'CANCELLED') return [];
+    const task = taskById.get(event.sourceId);
+    if (task?.status === 'CANCELLED') return [];
     scheduled.add(event.sourceId);
     if (event.type !== 'task') return [event];
-    return [{ ...event, start: event.start.slice(0, 10), end: undefined }];
+    const personal = event.personal ?? (task ? !task.goalId && !task.milestoneId : false);
+    return [{ ...event, start: event.start.slice(0, 10), end: undefined, personal }];
   });
   for (const task of tasks) {
     if (!task.date || task.status === 'CANCELLED' || scheduled.has(task.id)) continue;
     agenda.push({
       id: `cal-task-${task.id}`, title: task.title, start: task.date,
       type: 'task', sourceId: task.id, done: task.completed || task.status === 'COMPLETED',
+      personal: !task.goalId && !task.milestoneId,
     });
   }
   return agenda.sort((first, second) => first.start.localeCompare(second.start));
+}
+
+export async function moveCalendarEvent(event: CalendarEvent, newStart: string, newEnd?: string) {
+  if (event.type === 'task') {
+    const path = '/tasks/' + (event.personal ? 'personal/' : '') + encodeURIComponent(event.sourceId);
+    const body = { date: newStart.slice(0, 10) };
+    if (event.personal) await apiPatch(path, body);
+    else await apiPut(path, body);
+    return 'Data da tarefa atualizada.';
+  }
+  const result = await apiPatch<{ message: string }>('/calendar/reschedule', {
+    eventId: event.id, type: 'task', newStart, newEnd,
+  });
+  return result.message;
 }

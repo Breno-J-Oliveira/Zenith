@@ -7,9 +7,8 @@ import timeGridPlugin from '@fullcalendar/timegrid';
 import interactionPlugin from '@fullcalendar/interaction';
 import ptBr from '@fullcalendar/core/locales/pt-br';
 import type { EventDropArg } from '@fullcalendar/core';
-import { apiPatch, apiPut } from '@/lib/api';
 import { addCivilDays, getCivilDate, getCivilTime, ZENITH_TIME_ZONE } from '../../../../packages/shared/src/civil-date';
-import { loadCalendarEvents, type CalendarEvent } from './events';
+import { loadCalendarEvents, moveCalendarEvent, type CalendarEvent } from './events';
 
 const eventColors: Record<CalendarEvent['type'], string> = {
   task: 'var(--color-primary)', routine: 'var(--color-text-muted)', appointment: '#7254b8',
@@ -20,8 +19,10 @@ function getCalendarNow() {
   return `${getCivilDate(instant)}T${getCivilTime(instant)}:00`;
 }
 
-export function CalendarView({ date, onSelectDate, onMessage }: {
+export function CalendarView({ date, revision, onSelectDate, onEditEvent, onMessage }: {
   date: string;
+  revision: number;
+  onEditEvent: (event: CalendarEvent, trigger: HTMLElement) => void;
   onSelectDate: (date: string) => void;
   onMessage: (message: string) => void;
 }) {
@@ -43,22 +44,16 @@ export function CalendarView({ date, onSelectDate, onMessage }: {
       })
       .catch(() => { if (!controller.signal.aborted) setLoadState('error'); });
     return () => controller.abort();
-  }, [range, attempt]);
+  }, [range, attempt, revision]);
+
+  const eventsById = new Map(events.map(event => [event.id, event]));
 
   async function move({ event, revert }: EventDropArg) {
-    if (saving) { revert(); return; }
+    const source = eventsById.get(event.id);
+    if (saving || !source || source.type === 'appointment') { revert(); return; }
     setSaving(true);
     try {
-      const { sourceId, type } = event.extendedProps;
-      if (type === 'task') {
-        await apiPut(`/tasks/${sourceId}`, { date: event.startStr.slice(0, 10) });
-        onMessage('Data da tarefa atualizada.');
-      } else {
-        const result = await apiPatch<{ message: string }>('/calendar/reschedule', {
-          eventId: event.id, type: 'task', newStart: event.startStr, newEnd: event.endStr || undefined,
-        });
-        onMessage(result.message);
-      }
+      onMessage(await moveCalendarEvent(source, event.startStr, event.endStr || undefined));
       setAttempt(previous => previous + 1);
     } catch {
       revert();
@@ -84,6 +79,7 @@ export function CalendarView({ date, onSelectDate, onMessage }: {
         .zenith-calendar .fc-theme-standard td, .zenith-calendar .fc-theme-standard th,
         .zenith-calendar .fc-theme-standard .fc-scrollgrid { border-color: var(--border-default); }
         .zenith-calendar .fc-event { cursor: pointer; border-radius: .25rem; }
+        .zenith-calendar .fc-event:focus-visible { outline: 2px solid var(--color-text); outline-offset: 2px; }
       `}</style>
       <div className="zenith-calendar min-w-0">
         <FullCalendar plugins={[dayGridPlugin, timeGridPlugin, interactionPlugin]} locale={ptBr}
@@ -92,7 +88,17 @@ export function CalendarView({ date, onSelectDate, onMessage }: {
           height="auto" slotMinTime="00:00:00" slotMaxTime="24:00:00" nowIndicator dayMaxEvents={3}
           editable={!saving && loadState === 'ready'} eventDurationEditable={false} eventDrop={move}
           dateClick={event => onSelectDate(event.dateStr.slice(0, 10))}
-          eventClick={({ event }) => onSelectDate(event.startStr.slice(0, 10))}
+          eventInteractive eventLongPressDelay={400} longPressDelay={400}
+          eventDidMount={({ event, el }) => {
+            const source = eventsById.get(event.id);
+            if (!source) return;
+            el.setAttribute('role', 'button');
+            el.setAttribute('aria-label', 'Editar data e hora de ' + source.title);
+          }}
+          eventClick={({ event, el }) => {
+            const source = eventsById.get(event.id);
+            if (!saving && source) onEditEvent(source, el);
+          }}
           datesSet={({ startStr, endStr }) => {
             const from = startStr.slice(0, 10);
             const to = addCivilDays(endStr.slice(0, 10), -1);
@@ -103,7 +109,6 @@ export function CalendarView({ date, onSelectDate, onMessage }: {
             allDay: event.type === 'task', startEditable: event.type !== 'appointment' && !saving, durationEditable: false,
             backgroundColor: event.done ? 'var(--color-surface-3)' : eventColors[event.type],
             borderColor: event.done ? 'var(--color-surface-3)' : eventColors[event.type],
-            extendedProps: { type: event.type, sourceId: event.sourceId },
           })) : []} />
       </div>
     </div>
