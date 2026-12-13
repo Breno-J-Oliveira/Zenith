@@ -738,6 +738,52 @@ async function verify() {
     assert.equal(csvBase.rows.length, 1, 'Importar o CSV novamente deve manter uma linha');
     const description = csvBase.properties.find(property => property.name === 'Descrição');
     assert.equal(JSON.parse(csvBase.rows[0].values)[description.id], csvValue);
+    const importedRoutineId = randomUUID();
+    const importedOccurrenceId = randomUUID();
+    let portableRoutine = {
+      name: 'rotina-ficticia.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify({
+        version: '1.1.0',
+        data: {
+          routines: [{ id: importedRoutineId, title: 'Rotina importada', frequency: 'daily', time: '07:30', duration: 25, active: false,
+            adaptable: false, createdAt: '2026-01-05T12:00:00.000Z' }],
+          tasks: [{ id: importedOccurrenceId, title: 'Ocorrência importada', date: civilToday, status: 'ACTIVE',
+            routineId: importedRoutineId, time: '07:30', duration: 25 }],
+        },
+      })),
+    };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const importPreview = await previewImport(portableRoutine);
+      assert.deepEqual(importPreview.errors, []);
+      assert.equal(importPreview.counts.routines, 1);
+      assert.equal(importPreview.counts.tasks, 1);
+      assert.deepEqual(importPreview.ignored, []);
+      const [importResponse] = await Promise.all([
+        page.waitForResponse(response => response.url() === api + '/export/import' && response.request().method() === 'POST'),
+        confirmImport.click(),
+      ]);
+      assert.equal(importResponse.status(), 200);
+      assert.equal((await importResponse.json()).success, true);
+      if (attempt === 0) {
+        const automaticExport = await request(api + '/export/json', { token: ownerToken });
+        const routines = automaticExport.data.routines.filter(record => record.id === importedRoutineId);
+        const tasks = automaticExport.data.tasks.filter(record => record.id === importedOccurrenceId);
+        assert.equal(routines.length, 1);
+        assert.equal(routines[0].createdAt, '2026-01-05T12:00:00.000Z');
+        assert.equal(routines[0].adaptable, false);
+        portableRoutine = {
+          ...portableRoutine,
+          buffer: Buffer.from(JSON.stringify({ version: automaticExport.version, data: { routines, tasks } })),
+        };
+      }
+    }
+    const importedData = await request(api + '/export/json', { token: ownerToken });
+    const importedOccurrences = importedData.data.tasks.filter(record => record.id === importedOccurrenceId);
+    assert.equal(importedOccurrences.length, 1);
+    assert.equal(importedOccurrences[0].routineId, importedRoutineId);
+    assert.equal(importedOccurrences[0].time, '07:30');
+    assert.equal(importedOccurrences[0].duration, 25);
     const signedOutToken = (await context.cookies()).find(cookie => cookie.name === 'zenith_access')?.value;
     assert.ok(signedOutToken, 'O logout deve ser verificado com a sessão que estava ativa');
     await page.getByRole('button', { name: 'Menu da conta' }).click();

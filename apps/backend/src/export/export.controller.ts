@@ -75,9 +75,9 @@ export class ExportController {
   @Post('import/preview')
   @UseInterceptors(FileInterceptor('file', importUploadOptions))
   @HttpCode(HttpStatus.OK)
-  previewImport(@UploadedFile() file?: ImportUpload) {
+  previewImport(@CurrentUser() user: ZenithUser, @UploadedFile() file?: ImportUpload) {
     const upload = requireImportUpload(file);
-    return this.importService.previewFile(upload.buffer, upload.originalname, upload.mimetype);
+    return this.importService.previewForAccount(user.id, upload.buffer, upload.originalname, upload.mimetype);
   }
 
   @Post('import')

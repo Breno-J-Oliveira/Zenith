@@ -1,7 +1,33 @@
+import { isCivilDate } from '../common/is-civil-date';
 import { PAGE_EXPORT_VERSION, planPageImport, type PageImportPlan } from './zenith-page-transfer';
 
 type JsonRecord = Record<string, unknown>;
-type ImportField = 'string' | 'nullableString' | 'boolean' | 'int';
+export interface JsonImportMilestone extends JsonRecord {
+  id: string;
+  title: string;
+  goalId?: string;
+  deadline?: string | null;
+  completed?: boolean;
+  createdAt?: string;
+}
+
+type Scalar = {
+  string: string;
+  nullableString: string | null;
+  nullableIdentifier: string | null;
+  nullableDate: string | null;
+  time: string;
+  nullableTime: string | null;
+  duration: number;
+  nullableDuration: number | null;
+  boolean: boolean;
+  taskStatus: string;
+  goalStatus: string;
+  frequency: string;
+  instant: string;
+  milestones: JsonImportMilestone[];
+};
+type ImportField = keyof Scalar;
 
 const requiredFields = {
   goals: ['title'],
@@ -14,17 +40,26 @@ const requiredFields = {
 type ImportKey = keyof typeof requiredFields;
 
 const optionalFields = {
-  goals: { description: 'nullableString', category: 'string', priority: 'string', status: 'string', deadline: 'nullableString' },
-  tasks: { description: 'nullableString', date: 'nullableString', completed: 'boolean', status: 'string', goalId: 'nullableString' },
-  routines: { frequency: 'string', duration: 'int', active: 'boolean' },
-  appointments: {},
+  goals: {
+    description: 'nullableString', category: 'string', priority: 'string', status: 'goalStatus',
+    deadline: 'nullableDate', milestones: 'milestones',
+  },
+  tasks: {
+    description: 'nullableString', date: 'nullableDate', completed: 'boolean', status: 'taskStatus',
+    goalId: 'nullableIdentifier', routineId: 'nullableIdentifier', milestoneId: 'nullableIdentifier',
+    time: 'nullableTime', duration: 'nullableDuration',
+  },
+  routines: {
+    time: 'time', frequency: 'frequency', duration: 'duration', active: 'boolean',
+    adaptable: 'boolean', createdAt: 'instant',
+  },
+  appointments: { startTime: 'time', endTime: 'time' },
   pages: { title: 'string', icon: 'nullableString' },
 } as const satisfies Record<ImportKey, Record<string, ImportField>>;
 
 const importKeys = Object.keys(requiredFields) as ImportKey[];
 const omittedCollections = new Set(['databases', 'notifications', 'chatThreads', 'chatMessages']);
 
-type Scalar = { string: string; nullableString: string | null; boolean: boolean; int: number };
 type ImportRecord<Key extends ImportKey> = JsonRecord & { id: string } &
   Record<(typeof requiredFields)[Key][number], string> & {
     [Field in keyof (typeof optionalFields)[Key]]?:
@@ -44,14 +79,62 @@ function isRecord(value: unknown): value is JsonRecord {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-function isField(value: unknown, type: ImportField): boolean {
-  switch (type) {
-    case 'nullableString': return value === null || typeof value === 'string';
-    case 'int': return typeof value === 'number' && Number.isInteger(value) && value >= -2147483648 && value <= 2147483647;
-    default: return typeof value === type;
-  }
+function isIdentifier(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
 }
 
+function isTime(value: unknown): value is string {
+  return typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value) && value.length === 5;
+}
+
+function isDuration(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 1440;
+}
+
+function isInstant(value: unknown): value is string {
+  return typeof value === 'string' && isCivilDate(value.slice(0, 10)) &&
+    /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.test(value) &&
+    value === value.trim() && Number.isFinite(Date.parse(value));
+}
+
+function isMilestone(value: unknown): value is JsonImportMilestone {
+  return isRecord(value) && isIdentifier(value.id) && typeof value.title === 'string' &&
+    (value.goalId === undefined || isIdentifier(value.goalId)) &&
+    (value.deadline == null || isCivilDate(value.deadline)) &&
+    (value.completed === undefined || typeof value.completed === 'boolean') &&
+    (value.createdAt === undefined || isInstant(value.createdAt));
+}
+
+const fieldChecks: Record<ImportField, (value: unknown) => boolean> = {
+  string: value => typeof value === 'string',
+  nullableString: value => value === null || typeof value === 'string',
+  nullableIdentifier: value => value === null || isIdentifier(value),
+  nullableDate: value => value === null || isCivilDate(value),
+  time: isTime,
+  nullableTime: value => value === null || isTime(value),
+  duration: isDuration,
+  nullableDuration: value => value === null || isDuration(value),
+  boolean: value => typeof value === 'boolean',
+  taskStatus: value => value === 'ACTIVE' || value === 'COMPLETED' || value === 'CANCELLED',
+  goalStatus: value => value === 'ACTIVE' || value === 'COMPLETED' || value === 'PAUSED' || value === 'CANCELLED',
+  frequency: value => value === 'daily' || value === 'weekly' || value === 'monthly',
+  instant: isInstant,
+  milestones: value => Array.isArray(value) && value.every(isMilestone),
+};
+
+function validateGoalMilestones(plan: JsonImportPlan) {
+  const ids = new Set<string>();
+  for (const goal of plan.data.goals ?? []) {
+    for (const milestone of goal.milestones ?? []) {
+      if (ids.has(milestone.id) || (milestone.goalId !== undefined && milestone.goalId !== goal.id)) {
+        plan.errors.push('As metas contêm marcos repetidos ou associados à meta incorreta.');
+        return;
+      }
+      ids.add(milestone.id);
+    }
+  }
+  if (ids.size) plan.counts.milestones = ids.size;
+}
 function ignoredEntries(data: JsonRecord, plan: JsonImportPlan['data'], legacyPages: boolean): string[] {
   const ignored = new Set<string>();
   for (const key of Object.keys(data)) {
@@ -60,10 +143,7 @@ function ignoredEntries(data: JsonRecord, plan: JsonImportPlan['data'], legacyPa
     ignored.add(omittedCollections.has(key) ? key : 'other');
   }
 
-  if (plan.goals?.some(goal => Array.isArray(goal.milestones) && goal.milestones.length)) ignored.add('milestones');
   if (legacyPages && plan.pages?.some(page => page.parentId != null || (Array.isArray(page.blocks) && page.blocks.length))) ignored.add('pageLinks');
-  if (plan.tasks?.some(task => task.milestoneId != null || task.routineId != null || task.time != null || task.duration != null)) ignored.add('taskDetails');
-  if (plan.routines?.some(routine => routine.adaptable === false)) ignored.add('routineDetails');
   return [...ignored];
 }
 
@@ -100,9 +180,11 @@ export function planJsonImport(buffer: Buffer): JsonImportPlan {
     }
     const ids = new Set<string>();
     const records = collection.filter(entry => {
-      if (!isRecord(entry) || typeof entry.id !== 'string' || !entry.id.trim() || ids.has(entry.id)) return false;
+      if (!isRecord(entry) || !isIdentifier(entry.id) || ids.has(entry.id)) return false;
       if (!requiredFields[key].every(field => typeof entry[field] === 'string')) return false;
-      if (!Object.entries(optionalFields[key]).every(([field, type]) => entry[field] === undefined || isField(entry[field], type))) return false;
+      if (!Object.entries(optionalFields[key]).every(([field, type]) => entry[field] === undefined || fieldChecks[type](entry[field]))) return false;
+      if (key === 'appointments' &&
+          (!isCivilDate(entry.date) || !isTime(entry.startTime) || !isTime(entry.endTime) || entry.endTime <= entry.startTime)) return false;
       ids.add(entry.id);
       return true;
     });
@@ -112,6 +194,8 @@ export function planJsonImport(buffer: Buffer): JsonImportPlan {
     storeValidatedRecords(plan.data, key, records);
     plan.counts[key] = records.length;
   }
+
+  validateGoalMilestones(plan);
 
   if (payload.version === PAGE_EXPORT_VERSION && plan.data.pages) {
     const pages = planPageImport(plan.data.pages);

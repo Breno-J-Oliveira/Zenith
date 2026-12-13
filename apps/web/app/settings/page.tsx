@@ -16,6 +16,7 @@ interface ImportPreview {
   format: ExportFormat;
   counts: Record<string, number>;
   ignored: string[];
+  ignoredCounts?: Record<string, number>;
   errors: string[];
 }
 
@@ -34,6 +35,9 @@ const importLabels: Record<string, string> = {
   chatMessages: 'Mensagens',
   milestones: 'Marcos de metas',
   pageLinks: 'Vínculos entre páginas',
+  goalLinks: 'Vínculos com metas indisponíveis',
+  routineLinks: 'Vínculos com rotinas indisponíveis',
+  milestoneLinks: 'Vínculos com marcos indisponíveis',
   taskDetails: 'Detalhes de tarefas',
   routineDetails: 'Detalhes de rotinas',
   other: 'Outros campos',
@@ -563,7 +567,10 @@ export default function SettingsPage() {
                       <div>
                         <p className="font-medium">Ficam de fora da importação</p>
                         <ul className="list-disc space-y-1 pl-5 text-[var(--color-text-muted)]">
-                          {preview.summary.ignored.map(key => <li key={key}>{importLabels[key] ?? key}</li>)}
+                          {preview.summary.ignored.map(key => {
+                            const count = preview.summary?.ignoredCounts?.[key];
+                            return <li key={key}>{importLabels[key] ?? key}{count ? ` (${count})` : ''}</li>;
+                          })}
                         </ul>
                       </div>
                     )}

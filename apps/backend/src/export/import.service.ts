@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { Injectable, Logger, BadRequestException } from '@nestjs/common';
-import { PrismaService, MOCK_USER_ID } from '../prisma.service';
+import { PrismaService } from '../prisma.service';
 import { CsvSection, parseZenithCsv } from './zenith-csv';
 import { JsonImportPlan, planJsonImport } from './zenith-json-import';
 import { restorePortablePages } from './zenith-page-transfer';
@@ -12,6 +12,7 @@ export interface ImportPreview {
   format: ImportFormat;
   counts: Record<string, number>;
   ignored: string[];
+  ignoredCounts?: Record<string, number>;
   errors: string[];
 }
 
@@ -47,6 +48,72 @@ function mergeCsvValues(
   return JSON.stringify(values);
 }
 
+type TaskImport = NonNullable<JsonImportPlan['data']['tasks']>[number];
+type LinkKey = 'goalLinks' | 'routineLinks' | 'milestoneLinks';
+type TaskLinks = Pick<TaskImport, 'goalId' | 'routineId' | 'milestoneId'>;
+type ImportContext = Pick<Prisma.TransactionClient, 'goal' | 'milestone' | 'routine' | 'task'>;
+
+class JsonImportFailure extends Error {}
+
+// SQLite tem limite de parâmetros por consulta. Consulte apenas as referências
+// necessárias em lotes, sem depender do tamanho total do arquivo.
+async function readByIds<Row>(
+  values: Iterable<string | null | undefined>,
+  read: (ids: string[]) => Promise<Row[]>,
+): Promise<Row[]> {
+  const ids = [...new Set(Array.from(values).filter((value): value is string => Boolean(value)))];
+  const rows: Row[] = [];
+  for (let offset = 0; offset < ids.length; offset += 400) {
+    rows.push(...await read(ids.slice(offset, offset + 400)));
+  }
+  return rows;
+}
+
+async function resolveTaskLinks(db: ImportContext, userId: string, data: JsonImportPlan['data']) {
+  const tasks = data.tasks ?? [];
+  const goals = new Set((data.goals ?? []).map(goal => goal.id));
+  const routines = new Set((data.routines ?? []).map(routine => routine.id));
+  const milestoneGoals = new Map<string, string>();
+  for (const goal of data.goals ?? []) {
+    for (const milestone of goal.milestones ?? []) milestoneGoals.set(milestone.id, goal.id);
+  }
+
+  const [ownedGoals, ownedRoutines, ownedMilestones] = await Promise.all([
+    readByIds(tasks.map(task => goals.has(task.goalId) ? undefined : task.goalId), ids =>
+      db.goal.findMany({ where: { userId, id: { in: ids } }, select: { id: true } })),
+    readByIds(tasks.map(task => routines.has(task.routineId) ? undefined : task.routineId), ids =>
+      db.routine.findMany({ where: { userId, id: { in: ids } }, select: { id: true } })),
+    readByIds(tasks.map(task => milestoneGoals.has(task.milestoneId) ? undefined : task.milestoneId), ids =>
+      db.milestone.findMany({ where: { goal: { userId }, id: { in: ids } }, select: { id: true, goalId: true } })),
+  ]);
+  for (const goal of ownedGoals) goals.add(goal.id);
+  for (const routine of ownedRoutines) routines.add(routine.id);
+  for (const milestone of ownedMilestones) milestoneGoals.set(milestone.id, milestone.goalId);
+
+  const ignoredCounts: Partial<Record<LinkKey, number>> = {};
+  function omit(field: LinkKey) {
+    ignoredCounts[field] = (ignoredCounts[field] ?? 0) + 1;
+    return undefined;
+  }
+
+  const links = new Map<string, TaskLinks>();
+  for (const task of tasks) {
+    let goalId = task.goalId && !goals.has(task.goalId) ? omit('goalLinks') : task.goalId;
+    const routineId = task.routineId && !routines.has(task.routineId) ? omit('routineLinks') : task.routineId;
+    let milestoneId = task.milestoneId;
+    if (milestoneId) {
+      const milestoneGoal = milestoneGoals.get(milestoneId);
+      if (!milestoneGoal || (task.goalId !== undefined && goalId !== milestoneGoal)) {
+        milestoneId = omit('milestoneLinks');
+      } else if (task.goalId === undefined) {
+        goalId = milestoneGoal;
+      }
+    }
+    links.set(task.id, { goalId, routineId, milestoneId });
+  }
+  return { links, ignoredCounts };
+}
+
 @Injectable()
 export class ImportService {
   private readonly logger = new Logger(ImportService.name);
@@ -75,92 +142,137 @@ export class ImportService {
     }
   }
 
+  async previewForAccount(userId: string, buffer: Buffer, originalName: string, mimeType: string): Promise<ImportPreview> {
+    if (detectImportFormat(originalName, mimeType) === 'csv') return this.previewFile(buffer, originalName, mimeType);
+    const plan = planJsonImport(buffer);
+    const { counts, ignored, errors } = plan;
+    if (errors.length) return { format: 'json', counts, ignored, errors };
+    const { ignoredCounts } = await resolveTaskLinks(this.prisma, userId, plan.data);
+    const omittedLinks = Object.keys(ignoredCounts);
+    return {
+      format: 'json',
+      counts,
+      ignored: [...ignored, ...omittedLinks],
+      errors,
+      ...(omittedLinks.length && { ignoredCounts }),
+    };
+  }
+
   async importFile(
-    userId: string = MOCK_USER_ID,
+    userId: string,
     buffer: Buffer,
     originalName: string,
     mimeType: string,
   ): Promise<{ success: boolean; counts: Record<string, number>; errors: string[] }> {
-    const errors: string[] = [];
-    const counts: Record<string, number> = {};
     if (detectImportFormat(originalName, mimeType) === 'json') {
       const plan = planJsonImport(buffer);
-      if (plan.errors.length) return { success: false, counts, errors: plan.errors };
-      await this.importJson(userId, plan, counts, errors);
-    } else {
-      await this.importCsv(userId, buffer, counts, errors);
+      if (plan.errors.length) return { success: false, counts: {}, errors: plan.errors };
+      try {
+        const counts = await this.importJson(userId, plan);
+        this.logger.log('Import JSON: ' + JSON.stringify(counts));
+        return { success: true, counts, errors: [] };
+      } catch (error) {
+        const message = error instanceof JsonImportFailure
+          ? error.message : 'Não foi possível importar o JSON. Nenhum registro foi gravado.';
+        return { success: false, counts: {}, errors: [message] };
+      }
     }
+
+    const errors: string[] = [];
+    const counts: Record<string, number> = {};
+    await this.importCsv(userId, buffer, counts, errors);
     return { success: errors.length === 0, counts, errors };
   }
 
-  private async importJson(userId: string, plan: JsonImportPlan, counts: Record<string, number>, errors: string[]) {
-    const { data, portablePages } = plan;
-    for (const g of data.goals || []) {
-      try {
-        await this.prisma.goal.upsert({
-          where: { id: g.id, userId },
-          update: { title: g.title, description: g.description, category: g.category, priority: g.priority, status: g.status, deadline: g.deadline },
-          create: { id: g.id, userId, title: g.title, description: g.description, category: g.category, priority: g.priority, status: g.status, deadline: g.deadline },
-        });
-        counts.goals = (counts.goals || 0) + 1;
-      } catch (e: any) { errors.push(`goal ${g.id}: ${e.message}`); }
-    }
-    for (const t of data.tasks || []) {
-      try {
-        if (t.goalId && !await this.prisma.goal.findUnique({
-          where: { id: t.goalId, userId },
-          select: { id: true },
-        })) {
-          errors.push('Uma tarefa referencia uma meta indisponível para esta conta.');
-          continue;
-        }
-        await this.prisma.task.upsert({
-          where: { id: t.id, userId },
-          update: { title: t.title, description: t.description, date: t.date, completed: t.completed, status: t.status },
-          create: { id: t.id, userId, title: t.title, description: t.description, date: t.date, completed: t.completed, status: t.status, goalId: t.goalId },
-        });
-        counts.tasks = (counts.tasks || 0) + 1;
-      } catch (e: any) { errors.push(`task ${t.id}: ${e.message}`); }
-    }
-    for (const r of data.routines || []) {
-      try {
-        await this.prisma.routine.upsert({
-          where: { id: r.id, userId },
-          update: { title: r.title, frequency: r.frequency, time: r.time, duration: r.duration, active: r.active },
-          create: { id: r.id, userId, title: r.title, frequency: r.frequency, time: r.time, duration: r.duration, active: r.active },
-        });
-        counts.routines = (counts.routines || 0) + 1;
-      } catch (e: any) { errors.push(`routine ${r.id}: ${e.message}`); }
-    }
-    for (const a of data.appointments || []) {
-      try {
-        await this.prisma.appointment.upsert({
-          where: { id: a.id, userId },
-          update: { title: a.title, date: a.date, startTime: a.startTime, endTime: a.endTime },
-          create: { id: a.id, userId, title: a.title, date: a.date, startTime: a.startTime, endTime: a.endTime },
-        });
-        counts.appointments = (counts.appointments || 0) + 1;
-      } catch (e: any) { errors.push(`appointment ${a.id}: ${e.message}`); }
-    }
-    if (portablePages) {
-      try {
-        const restored = await this.prisma.$transaction(tx => restorePortablePages(tx, userId, portablePages));
-        Object.assign(counts, restored);
-      } catch {
-        errors.push('Não foi possível restaurar as páginas do arquivo. Nenhuma página desse conjunto foi gravada.');
+  private async importJson(userId: string, plan: JsonImportPlan): Promise<Record<string, number>> {
+    return this.prisma.$transaction(async tx => {
+      const { data, portablePages } = plan;
+      const { links } = await resolveTaskLinks(tx, userId, data);
+      const counts: Record<string, number> = {};
+      function increment(field: string) {
+        counts[field] = (counts[field] ?? 0) + 1;
       }
-    }
-    for (const p of portablePages ? [] : (data.pages ?? [])) {
-      try {
-        await this.prisma.page.upsert({
-          where: { id: p.id, userId },
-          update: { title: p.title, icon: p.icon },
-          create: { id: p.id, userId, title: p.title, icon: p.icon },
+
+      for (const goal of data.goals ?? []) {
+        const { id, title, description, category, priority, status, deadline } = goal;
+        const fields = { title, description, category, priority, status, deadline };
+        await tx.goal.upsert({
+          where: { id, userId },
+          update: fields,
+          create: { id, userId, ...fields },
         });
-        counts.pages = (counts.pages || 0) + 1;
-      } catch (e: any) { errors.push(`page ${p.id}: ${e.message}`); }
-    }
-    this.logger.log(`Import JSON: ${JSON.stringify(counts)}`);
+        increment('goals');
+        for (const milestone of goal.milestones ?? []) {
+          const { id: milestoneId, title, deadline, completed, createdAt } = milestone;
+          // Um marco já existente só pode ser alterado no mesmo destino autenticado.
+          await tx.milestone.upsert({
+            where: { id: milestoneId, goalId: id, goal: { userId } },
+            update: { title, deadline, completed },
+            create: { id: milestoneId, goalId: id, title, deadline, completed, createdAt },
+          });
+          increment('milestones');
+        }
+      }
+
+      for (const routine of data.routines ?? []) {
+        const { id, title, frequency, time, duration, active, adaptable, createdAt } = routine;
+        const fields = { title, frequency, time, duration, active, adaptable };
+        await tx.routine.upsert({
+          where: { id, userId },
+          update: fields,
+          create: { id, userId, ...fields, createdAt },
+        });
+        increment('routines');
+      }
+
+      const storedTasks = await readByIds((data.tasks ?? []).map(task => task.id), ids =>
+        tx.task.findMany({
+          where: { id: { in: ids }, userId },
+          select: { id: true, goalId: true, status: true },
+        }));
+      const tasksById = new Map(storedTasks.map(task => [task.id, task]));
+      for (const task of data.tasks ?? []) {
+        const { id, title, description, date, time, duration } = task;
+        const stored = tasksById.get(id);
+        const { goalId, routineId, milestoneId } = links.get(id)!;
+        const changedGoal = stored && goalId !== undefined && stored.goalId !== goalId;
+        const status = task.status ?? (task.completed === undefined ? undefined
+          : stored?.status === 'CANCELLED' ? 'CANCELLED' : task.completed ? 'COMPLETED' : 'ACTIVE');
+        const fields = {
+          title, description, date, time, duration, goalId, routineId,
+          milestoneId: milestoneId === undefined && changedGoal ? null : milestoneId,
+          status, completed: status === undefined ? undefined : status === 'COMPLETED',
+        };
+        await tx.task.upsert({ where: { id, userId }, update: fields, create: { id, userId, ...fields } });
+        increment('tasks');
+      }
+
+      for (const appointment of data.appointments ?? []) {
+        const { id, title, date, startTime, endTime } = appointment;
+        const fields = { title, date, startTime, endTime };
+        await tx.appointment.upsert({
+          where: { id, userId },
+          update: fields,
+          create: { id, userId, ...fields },
+        });
+        increment('appointments');
+      }
+
+      if (portablePages) {
+        try {
+          Object.assign(counts, await restorePortablePages(tx, userId, portablePages));
+        } catch {
+          throw new JsonImportFailure('Não foi possível restaurar as páginas do arquivo. Nenhuma página desse conjunto foi gravada. A importação foi revertida.');
+        }
+      } else {
+        for (const page of data.pages ?? []) {
+          const { id, title, icon } = page;
+          await tx.page.upsert({ where: { id, userId }, update: { title, icon }, create: { id, userId, title, icon } });
+          increment('pages');
+        }
+      }
+      return counts;
+    }, { timeout: 30_000, maxWait: 5_000 });
   }
 
   private async importCsv(userId: string, buffer: Buffer, counts: Record<string, number>, errors: string[]) {
