@@ -2,15 +2,15 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
 import {
   Goal, Milestone, Task,
-  CreateGoalDTO, UpdateGoalDTO, CreateMilestoneDTO,
   GoalStatus, GoalCategory, TaskStatus,
 } from '../../../../packages/shared/src/types';
+import type { CreateGoalBody, CreateMilestoneBody, UpdateGoalBody } from './goals.dto';
 
 @Injectable()
 export class GoalsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async create(userId: string, dto: CreateGoalDTO): Promise<Goal> {
+  async create(userId: string, dto: CreateGoalBody): Promise<Goal> {
     const record = await this.prisma.goal.create({
       data: {
         userId,
@@ -48,7 +48,7 @@ export class GoalsService {
     return this.toGoal(record);
   }
 
-  async update(userId: string, id: string, dto: UpdateGoalDTO): Promise<Goal> {
+  async update(userId: string, id: string, dto: UpdateGoalBody): Promise<Goal> {
     // Confirma ownership antes de atualizar
     await this.findOne(userId, id);
 
@@ -80,7 +80,7 @@ export class GoalsService {
     return Math.round((done / items.length) * 100);
   }
 
-  async addMilestone(userId: string, goalId: string, dto: CreateMilestoneDTO): Promise<Milestone> {
+  async addMilestone(userId: string, goalId: string, dto: CreateMilestoneBody): Promise<Milestone> {
     await this.findOne(userId, goalId); // ownership
     const record = await this.prisma.milestone.create({
       data: { goalId, title: dto.title, deadline: dto.deadline },

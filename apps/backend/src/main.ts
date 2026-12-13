@@ -1,9 +1,28 @@
+import { BadRequestException, ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { webCorsOrigins } from './cors-origins';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
+  app.useGlobalPipes(new ValidationPipe({
+    whitelist: true,
+    forbidNonWhitelisted: true,
+    transform: true,
+    exceptionFactory: (failures) => {
+      const errors = failures.map(({ property, constraints }) => ({
+        field: property,
+        messages: constraints?.whitelistValidation
+          ? ['Campo não permitido.']
+          : Object.values(constraints ?? {}),
+      }));
+      return new BadRequestException({
+        statusCode: 400,
+        message: errors.flatMap(({ messages }) => messages),
+        errors,
+      });
+    },
+  }));
   app.enableCors({
     origin: webCorsOrigins(process.env.CORS_ORIGINS, process.env.NODE_ENV === 'production'),
   });

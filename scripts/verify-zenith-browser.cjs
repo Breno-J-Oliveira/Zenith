@@ -387,6 +387,31 @@ async function verify() {
     const ownerReminders = await reminders(ownerToken);
     assert.equal(ownerReminders.filter(item => item.relatedId === dailyRoutine.id).length, 1);
     assert.ok(!(await reminders(visitorToken)).some(item => item.relatedId === dailyRoutine.id));
+    const beforeValidation = await request(api + '/export/json', { token: ownerToken });
+    const invalidWrites = [
+      ['POST', '/tasks', { title: 'Tarefa fictícia', date: '2026-02-30' }, 'date'],
+      ['PUT', '/tasks/' + task.id, { status: 'INVALIDO' }, 'status'],
+      ['POST', '/routines', { title: 'Rotina fictícia', frequency: 'invalid', time: '25:00', duration: 30 }, 'frequency'],
+      ['POST', '/appointments/manual', { title: 'Compromisso fictício', date: '2026-02-30', startTime: '09:00', endTime: '10:00' }, 'date'],
+      ['POST', '/goals', { title: 'Meta fictícia', deadline: '2026-02-30' }, 'deadline'],
+    ];
+    for (const [method, path, body, field] of invalidWrites) {
+      const response = await fetch(api + path, {
+        method,
+        headers: { Authorization: 'Bearer ' + ownerToken, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(15_000),
+      });
+      assert.equal(response.status, 400, method + ' ' + path);
+      const rejectedWrite = await response.json();
+      assert.ok(rejectedWrite.errors.some(error => error.field === field && error.messages.length));
+    }
+    const afterValidation = await request(api + '/export/json', { token: ownerToken });
+    for (const kind of ['tasks', 'routines', 'appointments', 'goals']) {
+      assert.equal(afterValidation.data[kind].length, beforeValidation.data[kind].length);
+    }
+    assert.equal(afterValidation.data.tasks.find(record => record.id === task.id).status,
+      beforeValidation.data.tasks.find(record => record.id === task.id).status);
     const image = Buffer.from(
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aH3sAAAAASUVORK5CYII=',
       'base64',

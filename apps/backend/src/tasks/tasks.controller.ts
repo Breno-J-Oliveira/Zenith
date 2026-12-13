@@ -3,9 +3,8 @@ import {
   Body, Param, Query, HttpCode, HttpStatus,
 } from '@nestjs/common';
 import { TasksService } from './tasks.service';
-import {
-  CreateTaskDTO, UpdateTaskDTO, TaskStatus,
-} from '../../../../packages/shared/src/types';
+import type { TaskStatus } from '../../../../packages/shared/src/types';
+import { CreateTaskBody, UpdateTaskBody } from './task.dto';
 import { CurrentUser, ZenithUser } from '../auth/current-user.decorator';
 
 @Controller('tasks')
@@ -13,7 +12,7 @@ export class TasksController {
   constructor(private readonly tasksService: TasksService) {}
 
   @Post()
-  create(@CurrentUser() user: ZenithUser, @Body() dto: CreateTaskDTO) {
+  create(@CurrentUser() user: ZenithUser, @Body() dto: CreateTaskBody) {
     return this.tasksService.create(user.id, dto);
   }
 
@@ -49,7 +48,7 @@ export class TasksController {
   }
 
   @Put(':id')
-  update(@CurrentUser() user: ZenithUser, @Param('id') id: string, @Body() dto: UpdateTaskDTO) {
+  update(@CurrentUser() user: ZenithUser, @Param('id') id: string, @Body() dto: UpdateTaskBody) {
     return this.tasksService.update(user.id, id, dto);
   }
 

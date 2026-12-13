@@ -3,6 +3,8 @@ import { Prisma } from '@prisma/client';
 import { createHash } from 'node:crypto';
 import { GoalsService } from '../goals/goals.service';
 import { PrismaService } from '../prisma.service';
+import { isCivilDate } from '../common/is-civil-date';
+import { TASK_STATUSES } from './task.dto';
 import {
   Task, CreateTaskDTO, UpdateTaskDTO, TaskStatus,
 } from '../../../../packages/shared/src/types';
@@ -11,14 +13,6 @@ const PERSONAL_TASK = { goalId: null, milestoneId: null, routineId: null } as co
 const REQUEST_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MAX_TITLE_LENGTH = 200;
 const MAX_OVERDUE_TASKS = 200;
-
-function isCivilDate(value: unknown): value is string {
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000')) {
-    return false;
-  }
-  const date = new Date(`${value}T00:00:00.000Z`);
-  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
-}
 
 function isBody(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -148,6 +142,9 @@ export class TasksService {
     filter?: { goalId?: string; status?: TaskStatus; from?: string; to?: string },
   ): Promise<Task[]> {
     const { from, to } = filter ?? {};
+    if (filter?.status !== undefined && !TASK_STATUSES.includes(filter.status)) {
+      throw new BadRequestException('O status deve ser ACTIVE, COMPLETED ou CANCELLED.');
+    }
     if ((from !== undefined && !isCivilDate(from)) || (to !== undefined && !isCivilDate(to))) {
       throw new BadRequestException('As datas devem ser válidas no formato AAAA-MM-DD.');
     }
@@ -174,14 +171,17 @@ export class TasksService {
   }
 
   async update(userId: string, id: string, dto: UpdateTaskDTO): Promise<Task> {
-    await this.findOne(userId, id); // ownership
+    const task = await this.findOne(userId, id);
+    let status = dto.status;
+    if (status === undefined && dto.completed !== undefined) {
+      status = task.status === 'CANCELLED' ? 'CANCELLED' : dto.completed ? 'COMPLETED' : 'ACTIVE';
+    }
     const record = await this.prisma.task.update({
-      where: { id },
+      where: { id, userId },
       data: {
         ...(dto.title !== undefined && { title: dto.title }),
         ...(dto.description !== undefined && { description: dto.description }),
-        ...(dto.status !== undefined && { status: dto.status }),
-        ...(dto.completed !== undefined && { completed: dto.completed }),
+        ...(status !== undefined && { status, completed: status === 'COMPLETED' }),
         ...(dto.date !== undefined && { date: dto.date }),
       },
     });
@@ -190,10 +190,13 @@ export class TasksService {
 
   async toggle(userId: string, id: string): Promise<Task> {
     const task = await this.findOne(userId, id);
-    return this.update(userId, id, {
-      completed: !task.completed,
-      status: !task.completed ? ('COMPLETED' as TaskStatus) : ('ACTIVE' as TaskStatus),
+    if (task.status === 'CANCELLED') return task;
+    const status = task.status === 'COMPLETED' ? 'ACTIVE' : 'COMPLETED';
+    const record = await this.prisma.task.update({
+      where: { id, userId },
+      data: { status, completed: status === 'COMPLETED' },
     });
+    return this.toTask(record);
   }
 
   async remove(userId: string, id: string): Promise<void> {

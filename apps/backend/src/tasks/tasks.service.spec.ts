@@ -3,10 +3,11 @@ import { mkdtemp, readFile, readdir, rmdir, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, NotFoundException, ValidationPipe } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma.service';
 import { TasksService } from './tasks.service';
+import { TasksController } from './tasks.controller';
 
 const firstUserId = 'test-account-a';
 const secondUserId = 'test-account-b';
@@ -167,9 +168,90 @@ test('weekly review uses validated inclusive date bounds while unfiltered reads 
   await service.findAll(firstUserId, { from: day });
   await assert.rejects(service.findAll(firstUserId, { from: day, to: '2028-02-28' }), BadRequestException);
   await assert.rejects(service.findAll(firstUserId, { to: '2028-04-31' }), BadRequestException);
+  await assert.rejects(service.findAll(firstUserId, { status: 'PENDING' as never }), BadRequestException);
   assert.deepEqual(queries, [
     { userId: firstUserId },
     { userId: firstUserId, status: 'COMPLETED', date: { gte: day, lte: '2028-03-06' } },
     { userId: firstUserId, date: { gte: day, lte: undefined } },
   ]);
+});
+
+test('as rotas de escrita recusam campos inválidos e aceitam datas civis ou vazias', async () => {
+  const pipe = new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true });
+  const createBody = Reflect.getMetadata('design:paramtypes', TasksController.prototype, 'create')[1];
+  const updateBody = Reflect.getMetadata('design:paramtypes', TasksController.prototype, 'update')[2];
+
+  const create = (body: unknown) => pipe.transform(body, { type: 'body', metatype: createBody });
+  const update = (body: unknown) => pipe.transform(body, { type: 'body', metatype: updateBody });
+  for (const body of [
+    { title: '   ' },
+    { title: 'x'.repeat(201) },
+    { title: 'Tarefa fictícia', date: '2028-02-30' },
+    { title: 'Tarefa fictícia', status: 'COMPLETED' },
+  ]) {
+    await assert.rejects(create(body), BadRequestException);
+  }
+  for (const body of [
+    { title: null },
+    { date: '2028-02-29T09:00:00Z' },
+    { status: 'PENDING' },
+    { status: null },
+    { completed: 'false' },
+    { completed: null },
+  ]) {
+    await assert.rejects(update(body), BadRequestException);
+  }
+
+  assert.equal((await create({ title: 'Tarefa fictícia', goalId: 'meta-fictícia', date: day })).date, day);
+  assert.equal((await update({ date: null })).date, null);
+  assert.equal((await update({ completed: false })).completed, false);
+});
+
+test('atualização e alternância persistem conclusão coerente e preservam o cancelamento', async () => {
+  let task = {
+    id: 'task-a',
+    title: 'Tarefa fictícia',
+    completed: false,
+    status: 'ACTIVE',
+    createdAt: new Date(),
+  };
+  let writes = 0;
+  const service = new TasksService(null, {
+    task: {
+      async findFirst({ where }: { where: { id: string; userId: string } }) {
+        if (where.id !== task.id || where.userId !== firstUserId) return null;
+        return task;
+      },
+      async update({ where, data }: { where: object; data: Partial<typeof task> }) {
+        assert.deepEqual(where, { id: task.id, userId: firstUserId });
+        writes++;
+        task = { ...task, ...data };
+        return task;
+      },
+    },
+  } as unknown as PrismaService);
+
+  const assertState = (status: string, completed: boolean) => {
+    assert.equal(task.status, status);
+    assert.equal(task.completed, completed);
+  };
+
+  await service.update(firstUserId, task.id, { completed: true });
+  assertState('COMPLETED', true);
+  await service.toggle(firstUserId, task.id);
+  assertState('ACTIVE', false);
+  await service.update(firstUserId, task.id, { status: 'COMPLETED', completed: false });
+  assertState('COMPLETED', true);
+  await service.update(firstUserId, task.id, { status: 'CANCELLED', completed: true });
+  assertState('CANCELLED', false);
+  const beforeToggle = writes;
+  await service.toggle(firstUserId, task.id);
+  assert.equal(writes, beforeToggle);
+  await service.update(firstUserId, task.id, { completed: true });
+  assertState('CANCELLED', false);
+  await assert.rejects(service.update(secondUserId, task.id, { status: 'ACTIVE' }), NotFoundException);
+  await service.update(firstUserId, task.id, { status: 'ACTIVE' });
+  assertState('ACTIVE', false);
+  await service.toggle(firstUserId, task.id);
+  assertState('COMPLETED', true);
 });

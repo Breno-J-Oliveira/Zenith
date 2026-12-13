@@ -4,9 +4,10 @@ import {
 } from '@nestjs/common';
 import { SchedulerService } from './scheduler.service';
 import {
-  CreateAppointmentDTO, ReorganizationResult, Appointment,
+  ReorganizationResult, Appointment,
 } from '../../../../packages/shared/src/types';
 import { CurrentUser, ZenithUser } from '../auth/current-user.decorator';
+import { AppointmentBody, ManualAppointmentBody } from './appointments.dto';
 
 @Controller('appointments')
 export class SchedulerController {
@@ -15,7 +16,7 @@ export class SchedulerController {
   @Post()
   async create(
     @CurrentUser() user: ZenithUser,
-    @Body() dto: CreateAppointmentDTO,
+    @Body() dto: AppointmentBody,
   ): Promise<ReorganizationResult> {
     return this.schedulerService.createAppointment(user.id, dto);
   }
@@ -23,7 +24,7 @@ export class SchedulerController {
   @Post('manual')
   createManual(
     @CurrentUser() user: ZenithUser,
-    @Body() dto: CreateAppointmentDTO & { requestId: string },
+    @Body() dto: ManualAppointmentBody,
   ): Promise<Appointment> {
     return this.schedulerService.createManualAppointment(user.id, dto);
   }
@@ -32,7 +33,7 @@ export class SchedulerController {
   update(
     @CurrentUser() user: ZenithUser,
     @Param('id') id: string,
-    @Body() dto: CreateAppointmentDTO,
+    @Body() dto: AppointmentBody,
   ): Promise<Appointment> {
     return this.schedulerService.updateAppointment(user.id, id, dto);
   }

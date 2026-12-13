@@ -4,17 +4,17 @@ import {
 } from '@nestjs/common';
 import { GoalsService } from './goals.service';
 import {
-  CreateGoalDTO, UpdateGoalDTO, CreateMilestoneDTO,
   GoalStatus, GoalCategory,
 } from '../../../../packages/shared/src/types';
 import { CurrentUser, ZenithUser } from '../auth/current-user.decorator';
+import { CreateGoalBody, CreateMilestoneBody, UpdateGoalBody } from './goals.dto';
 
 @Controller('goals')
 export class GoalsController {
   constructor(private readonly goalsService: GoalsService) {}
 
   @Post()
-  create(@CurrentUser() user: ZenithUser, @Body() dto: CreateGoalDTO) {
+  create(@CurrentUser() user: ZenithUser, @Body() dto: CreateGoalBody) {
     return this.goalsService.create(user.id, dto);
   }
 
@@ -33,7 +33,7 @@ export class GoalsController {
   }
 
   @Put(':id')
-  update(@CurrentUser() user: ZenithUser, @Param('id') id: string, @Body() dto: UpdateGoalDTO) {
+  update(@CurrentUser() user: ZenithUser, @Param('id') id: string, @Body() dto: UpdateGoalBody) {
     return this.goalsService.update(user.id, id, dto);
   }
 
@@ -52,7 +52,7 @@ export class GoalsController {
   addMilestone(
     @CurrentUser() user: ZenithUser,
     @Param('id') id: string,
-    @Body() dto: CreateMilestoneDTO,
+    @Body() dto: CreateMilestoneBody,
   ) {
     return this.goalsService.addMilestone(user.id, id, dto);
   }

@@ -4,6 +4,8 @@ import { createHash } from 'node:crypto';
 import { RoutinesService } from '../routines/routines.service';
 import { ConflictResolver } from '../shared/conflict-resolver.service';
 import { PrismaService } from '../prisma.service';
+import { isCivilDate } from '../common/is-civil-date';
+import { APPOINTMENT_REQUEST_ID, CLOCK_TIME } from './appointments.dto';
 import {
   Appointment, CreateAppointmentDTO,
   ReorganizationResult, MovedTask, Task,
@@ -20,15 +22,12 @@ export class SchedulerService {
   private appointmentFields(dto: CreateAppointmentDTO) {
     const title = typeof dto?.title === 'string' ? dto.title.trim() : '';
     const { date, startTime, endTime } = dto ?? {};
-    const civil = /^\d{4}-\d{2}-\d{2}$/;
-    const time = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
-    const day = typeof date === 'string' && civil.test(date) ? new Date(date + 'T00:00:00Z') : null;
     if (!title || title.length > 200) throw new BadRequestException('Informe um título de até 200 caracteres.');
-    if (!day || !Number.isFinite(day.getTime()) || day.toISOString().slice(0, 10) !== date) {
+    if (!isCivilDate(date)) {
       throw new BadRequestException('Informe uma data válida.');
     }
     if (typeof startTime !== 'string' || typeof endTime !== 'string' ||
-        !time.test(startTime) || !time.test(endTime) || endTime <= startTime) {
+        !CLOCK_TIME.test(startTime) || !CLOCK_TIME.test(endTime) || endTime <= startTime) {
       throw new BadRequestException('O fim deve ser após o início no mesmo dia.');
     }
     return { title, date, startTime, endTime };
@@ -37,7 +36,7 @@ export class SchedulerService {
   async createManualAppointment(userId: string, dto: CreateAppointmentDTO & { requestId: string }): Promise<Appointment> {
     const fields = this.appointmentFields(dto);
     const requestId = dto.requestId;
-    if (typeof requestId !== 'string' || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(requestId)) {
+    if (typeof requestId !== 'string' || !APPOINTMENT_REQUEST_ID.test(requestId)) {
       throw new BadRequestException('Identificador de criação inválido.');
     }
     const id = 'manual-' + createHash('sha256').update(JSON.stringify([userId, requestId.toLowerCase()])).digest('hex');

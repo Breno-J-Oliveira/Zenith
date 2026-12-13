@@ -4,16 +4,17 @@ import {
 } from '@nestjs/common';
 import { RoutinesService } from './routines.service';
 import {
-  CreateRoutineDTO, UpdateRoutineDTO, Routine,
+  Routine,
 } from '../../../../packages/shared/src/types';
 import { CurrentUser, ZenithUser } from '../auth/current-user.decorator';
+import { CreateRoutineBody, UpdateRoutineBody } from './routines.dto';
 
 @Controller('routines')
 export class RoutinesController {
   constructor(private readonly routinesService: RoutinesService) {}
 
   @Post()
-  async create(@CurrentUser() user: ZenithUser, @Body() dto: CreateRoutineDTO): Promise<Routine> {
+  async create(@CurrentUser() user: ZenithUser, @Body() dto: CreateRoutineBody): Promise<Routine> {
     return this.routinesService.create(user.id, dto);
   }
 
@@ -32,7 +33,7 @@ export class RoutinesController {
   async update(
     @CurrentUser() user: ZenithUser,
     @Param('id') id: string,
-    @Body() dto: UpdateRoutineDTO,
+    @Body() dto: UpdateRoutineBody,
   ): Promise<Routine> {
     return this.routinesService.update(user.id, id, dto);
   }
