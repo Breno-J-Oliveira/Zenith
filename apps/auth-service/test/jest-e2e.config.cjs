@@ -1,6 +1,4 @@
-import type { Config } from 'jest';
-
-const config: Config = {
+module.exports = {
   preset: 'ts-jest',
   testEnvironment: 'node',
   rootDir: '..',
@@ -14,5 +12,3 @@ const config: Config = {
   },
   setupFiles: ['<rootDir>/test/setup.ts'],
 };
-
-export default config;

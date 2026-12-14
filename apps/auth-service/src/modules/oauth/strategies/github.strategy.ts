@@ -7,7 +7,8 @@ export class GithubStrategy extends PassportStrategy(Strategy, 'github') {
     super({
       ...credentials,
       scope: ['user:email'],
-      state: true, // M1 fix: enable CSRF protection via state parameter
+      // O runtime aceita true para usar estado de sessão. A tipagem do provider exige string.
+      state: true as unknown as string,
       passReqToCallback: true, // Required for custom state management
     });
   }

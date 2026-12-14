@@ -17,8 +17,34 @@ O banco do piloto ficou fora da execução. A publicação aguarda autorização
 | 9 — Exclusão e pular ocorrência | 970364a | Concluída | 67 regressões, lint/build e jornada completa de exclusão |
 | 10 — Uploads e limites | 914434e | Concluída no escopo local | 74 regressões, HTTP 429, cotas, assinaturas e acesso por conta |
 | 11 — Proposta e confirmação da IA | e9d877c | Concluída em fixture | Dez ferramentas, transações, replay, rejeição, rollback e Chromium |
-| 12 — Schema e documentação | a757c4f e 9fdde9b | Parcial | Migração e documentação concluídas, alertas de dependências ainda presentes |
-| 13 — Operação e beta | Commit deste relatório | Preparação concluída | Ensaio descartável anterior → candidato → rollback aprovado |
+| 12 — Schema e documentação | a757c4f e 9fdde9b, com correção posterior das dependências | Concluída no recorte de produção | Migração e documentação verificadas, 13 alertas de produção eliminados |
+| 13 — Operação e beta | 39bc95b | Preparação concluída | Ensaio descartável anterior → candidato → rollback aprovado |
+
+## Correção posterior das dependências de produção
+
+Os 13 alertas restantes foram corrigidos nos manifests e nos dois lockfiles.
+`npm audit --omit=dev` retornou zero alertas no monorepositório e no
+NexusAuth isolado. A atualização usa Nest 11.1.18, Zod 4.6.7 e transitivas
+corrigidas, com as decisões em [Dependências](AUDITORIA-DEPENDENCIAS.md).
+
+A instalação limpa pelo lockfile passou. Após o alinhamento dos peers HTTP,
+o npm validou novamente o lockfile com `npm ci --dry-run --ignore-scripts`.
+As gerações de Prisma Client 6.19.3 e 5.22.0 passaram. As migrações foram
+verificadas em SQLite e PostgreSQL descartáveis.
+
+Na árvore corrigida passaram os 80 testes do backend e os 31 testes da
+autenticação. O segundo conjunto cobre cadastro, login, refresh, logout,
+2FA e estado de sessão OAuth. O lint web teve zero erros e 28 avisos,
+e o build web e a imagem Docker da autenticação passaram.
+
+A jornada completa em Chromium passou em 83,7 s com os dois backends
+atualizados, incluindo e-mail, recuperação, sessão, propostas da IA, arquivos,
+importação/exportação e isolamento. O comando normal de testes do NexusAuth
+também identificou corretamente as quatro suítes na configuração CommonJS.
+
+A varredura completa também identificou 42 alertas nas ferramentas de
+desenvolvimento, incluindo dois críticos. A modernização dessas ferramentas
+permanece pendente e está descrita no relatório de dependências.
 
 ## Verificações finais executadas
 

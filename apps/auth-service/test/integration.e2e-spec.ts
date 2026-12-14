@@ -38,7 +38,7 @@ describe('Integration: register â†’ login â†’ protected route â†’
       .expect(201);
 
     expect(res.body).toHaveProperty('message');
-    expect(res.body.message).toContain('verification link');
+    expect(res.body.message).toBe('If eligible, this address will receive account instructions.');
   });
 
   it('Step 2: Login', async () => {

@@ -33,8 +33,8 @@ registra a evidência e as pendências por entrega.
 | Componente | Tecnologia |
 | --- | --- |
 | Web · `apps/web` | Next.js 16.4.6 com App Router e Webpack, React 19.3.1, Tailwind CSS 3 e FullCalendar 6. |
-| API Zenith · `apps/backend` | NestJS 10, TypeScript 5, Prisma 6 e SQLite. Abrange tarefas, calendário, rotinas, páginas, bases, arquivos, importação e exportação. |
-| NexusAuth · `apps/auth-service` | NestJS 10, Prisma 5, PostgreSQL e Redis. O NexusAuth autentica o usuário, e a API Zenith valida JWT com JWKS. |
+| API Zenith · `apps/backend` | NestJS 11, TypeScript 5, Prisma 6 e SQLite. Abrange tarefas, calendário, rotinas, páginas, bases, arquivos, importação e exportação. |
+| NexusAuth · `apps/auth-service` | NestJS 11, Prisma 5, PostgreSQL e Redis. O NexusAuth autentica o usuário, e a API Zenith valida JWT com JWKS. |
 | Workspace · `packages/shared` | npm workspaces, Turborepo, tipos e código compartilhados. CI em Node.js 24. |
 
 ## Ambiente local

@@ -1,4 +1,7 @@
+import { randomBytes } from 'node:crypto';
+
 process.env.NODE_ENV = 'test';
+process.env.ENCRYPTION_KEY = process.env.ENCRYPTION_KEY || randomBytes(32).toString('hex');
 process.env.JWT_PRIVATE_KEY_PATH = process.env.JWT_PRIVATE_KEY_PATH || 'keys/private.pem';
 process.env.JWT_PUBLIC_KEY_PATH = process.env.JWT_PUBLIC_KEY_PATH || 'keys/public.pem';
 

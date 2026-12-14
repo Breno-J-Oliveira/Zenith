@@ -39,13 +39,13 @@ describe('Auth E2E', () => {
         .expect(201);
 
       expect(res.body).toHaveProperty('message');
-      expect(res.body.message).toContain('verification link');
+      expect(res.body.message).toBe('If eligible, this address will receive account instructions.');
     });
 
     it('should return same message for duplicate email (anti-enumeration)', async () => {
       // Use unique email to avoid rate limit collision with previous test
       const uniqueEmail = `e2e-dup-${Date.now()}@test.com`;
-      await request(app.getHttpServer())
+      const first = await request(app.getHttpServer())
         .post('/auth/register')
         .send({ email: uniqueEmail, password: testPassword, name: 'First' })
         .expect(201);
@@ -56,7 +56,8 @@ describe('Auth E2E', () => {
         .expect(201);
 
       expect(res.body).toHaveProperty('message');
-      expect(res.body.message).toContain('verification link');
+      expect(res.body).toEqual(first.body);
+      expect(res.body.message).toBe('If eligible, this address will receive account instructions.');
     });
 
     it('should reject weak password', async () => {

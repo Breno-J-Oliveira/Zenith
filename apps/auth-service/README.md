@@ -180,7 +180,7 @@ Todas as respostas usam mensagens genericas para impedir atacantes de descobrire
 | Camada | Tecnologia |
 |--------|-----------|
 | Runtime | Node.js 20+ |
-| Framework | NestJS 10.4 |
+| Framework | NestJS 11.1.18 |
 | Linguagem | TypeScript 5.5 |
 | ORM | Prisma 5.18 (queries parametrizadas) |
 | Banco | PostgreSQL 16 |
@@ -190,7 +190,7 @@ Todas as respostas usam mensagens genericas para impedir atacantes de descobrire
 | Criptografia | AES-256-GCM (TOTP secrets) |
 | 2FA | otplib 12.0 (TOTP) |
 | OAuth2 | passport-google-oauth20, passport-github2 |
-| Validacao | Zod 3.23 + class-validator 0.14 |
+| Validacao | Zod 4.6.7 + class-validator 0.14 |
 | Documentacao | Swagger/OpenAPI 7.4 |
 | Logs | Pino 9.3 (JSON estruturado) |
 | Metricas | prom-client 15.1 |

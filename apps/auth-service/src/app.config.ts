@@ -167,7 +167,7 @@ export function configureApp(app: INestApplication): void {
     : (nodeEnv === 'development' ? ['http://localhost:3000', 'http://localhost:4000', 'http://127.0.0.1:3000'] : []);
 
   app.enableCors({
-    origin: (origin, callback) => {
+    origin: (origin: string | undefined, callback: (error: Error | null, allowed?: boolean) => void) => {
       // If no origins configured in production, block all cross-origin requests
       if (allowedOrigins.length === 0) {
         return callback(null, false);

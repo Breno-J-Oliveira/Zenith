@@ -18,4 +18,4 @@ RUN mkdir -p /app/keys && \
     openssl genrsa -out /app/keys/private.pem 2048 && \
     openssl rsa -in /app/keys/private.pem -pubout -out /app/keys/public.pem
 
-CMD ["npx", "jest", "--config", "test/jest-e2e.config.ts", "--forceExit", "--verbose"]
+CMD ["npx", "jest", "--config", "test/jest-e2e.config.cjs", "--forceExit", "--verbose"]
