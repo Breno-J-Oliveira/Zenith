@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
 import {
@@ -10,8 +11,8 @@ import type { CreateGoalBody, CreateMilestoneBody, UpdateGoalBody } from './goal
 export class GoalsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async create(userId: string, dto: CreateGoalBody): Promise<Goal> {
-    const record = await this.prisma.goal.create({
+  async create(userId: string, dto: CreateGoalBody, tx: Prisma.TransactionClient = this.prisma): Promise<Goal> {
+    const record = await tx.goal.create({
       data: {
         userId,
         title: dto.title,
@@ -39,8 +40,8 @@ export class GoalsService {
     return records.map(r => this.toGoal(r));
   }
 
-  async findOne(userId: string, id: string): Promise<Goal> {
-    const record = await this.prisma.goal.findFirst({
+  async findOne(userId: string, id: string, tx: Prisma.TransactionClient = this.prisma): Promise<Goal> {
+    const record = await tx.goal.findFirst({
       where: { id, userId },
       include: { milestones: true, tasks: true },
     });

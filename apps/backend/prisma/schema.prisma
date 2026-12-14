@@ -7,7 +7,7 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-// ─── User (mock, sem auth real ainda) ───
+// ─── User ───
 model User {
   id           String   @id @default(cuid())
   email        String
@@ -244,6 +244,7 @@ model ChatThread {
   createdAt   DateTime      @default(now())
   updatedAt   DateTime      @updatedAt
   messages    ChatMessage[]
+  proposals   AgentProposal[]
 
   @@index([userId])
 }
@@ -281,4 +282,22 @@ model Notification {
 
   @@index([userId])
   @@index([read])
+}
+
+model AgentProposal {
+  id           String     @id @default(cuid())
+  userId       String
+  threadId     String
+  tool         String
+  argsJson     String
+  summary      String
+  status       String     @default("PENDING")
+  executionKey String     @unique
+  resultJson   String?
+  createdAt    DateTime   @default(now())
+  expiresAt    DateTime
+  resolvedAt   DateTime?
+  thread       ChatThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+
+  @@index([userId, threadId, createdAt])
 }

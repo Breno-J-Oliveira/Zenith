@@ -63,12 +63,12 @@ export class SchedulerService {
     }
   }
 
-  async createAppointment(userId: string, dto: CreateAppointmentDTO): Promise<ReorganizationResult> {
-    const appointment = await this.prisma.appointment.create({
+  async createAppointment(userId: string, dto: CreateAppointmentDTO, tx: Prisma.TransactionClient = this.prisma): Promise<ReorganizationResult> {
+    const appointment = await tx.appointment.create({
       data: { userId, ...this.appointmentFields(dto) },
     });
 
-    return this.reorganizeDay(userId, this.toAppointment(appointment));
+    return this.reorganizeDay(userId, this.toAppointment(appointment), tx);
   }
 
   async findAll(userId: string): Promise<Appointment[]> {
@@ -79,8 +79,8 @@ export class SchedulerService {
     return records.map(r => this.toAppointment(r));
   }
 
-  private async reorganizeDay(userId: string, appointment: Appointment): Promise<ReorganizationResult> {
-    const dayTasks = await this.routinesService.getTasksForDate(userId, appointment.date);
+  private async reorganizeDay(userId: string, appointment: Appointment, tx: Prisma.TransactionClient = this.prisma): Promise<ReorganizationResult> {
+    const dayTasks = await this.routinesService.getTasksForDate(userId, appointment.date, tx);
     const moved: MovedTask[] = [];
 
     const apptStart = this.conflictResolver.toMinutes(appointment.startTime);
@@ -96,7 +96,7 @@ export class SchedulerService {
 
       if (!this.conflictResolver.hasConflict(taskStart, taskEnd, apptStart, apptEnd)) continue;
 
-      const busy = await this.buildBusyList(userId, appointment.date, dayTasks, task.id, appointment.id);
+      const busy = await this.buildBusyList(userId, appointment.date, dayTasks, task.id, appointment.id, tx);
 
       const newSlot = this.conflictResolver.findFreeSlot({
         conflictStart: apptStart,
@@ -109,7 +109,7 @@ export class SchedulerService {
       await this.routinesService.updateGeneratedTask(userId, task.id, {
         date: appointment.date,
         time: newSlot.time,
-      } as any);
+      } as any, tx);
 
       moved.push({
         taskId: task.id,
@@ -126,8 +126,8 @@ export class SchedulerService {
     return { appointment, moved, message };
   }
 
-  private async buildBusyList(userId: string, date: string, dayTasks: Task[], excludeTaskId: string, excludeApptId: string) {
-    const appts = await this.prisma.appointment.findMany({
+  private async buildBusyList(userId: string, date: string, dayTasks: Task[], excludeTaskId: string, excludeApptId: string, tx: Prisma.TransactionClient = this.prisma) {
+    const appts = await tx.appointment.findMany({
       where: { userId, date, id: { not: excludeApptId } },
     });
 

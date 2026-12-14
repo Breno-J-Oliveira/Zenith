@@ -794,6 +794,50 @@ async function verify() {
     assert.equal(importedOccurrences[0].time, '07:30');
     assert.equal(importedOccurrences[0].duration, 25);
 
+    await page.goto(web + '/dashboard/');
+    const proposalTitle = 'tarefa fictícia aguardando minha confirmação';
+    const quickInput = page.getByLabel('Entrada rápida da IA', { exact: true });
+    await quickInput.fill(proposalTitle);
+    const [preparedResponse] = await Promise.all([
+      page.waitForResponse(response => response.url() === api + '/ai/parse'),
+      page.getByRole('button', { name: 'Propor', exact: true }).click(),
+    ]);
+    assert.ok(preparedResponse.ok());
+    const prepared = await preparedResponse.json();
+    assert.equal(prepared.source, 'mock');
+    assert.equal(prepared.proposal.status, 'PENDING');
+    const beforeProposal = await request(api + '/export/json', { token: ownerToken });
+    assert.ok(!beforeProposal.data.tasks.some(record => record.title === proposalTitle));
+    const confirmationPath = '/chat/proposals/' + prepared.proposal.id + '/confirm';
+    await request(api + confirmationPath, { body: {}, token: visitorToken, expected: 404 });
+    const proposalCard = page.getByRole('article').filter({ hasText: prepared.proposal.summary });
+    await proposalCard.getByRole('button', { name: 'Confirmar', exact: true }).focus();
+    const [confirmedResponse] = await Promise.all([
+      page.waitForResponse(response => response.url() === api + confirmationPath),
+      page.keyboard.press('Enter'),
+    ]);
+    assert.ok(confirmedResponse.ok());
+    const confirmedProposal = await confirmedResponse.json();
+    await proposalCard.getByText('Confirmada', { exact: true }).waitFor();
+    assert.equal((await request(api + '/tasks/' + confirmedProposal.result.id, { token: ownerToken })).title, proposalTitle);
+    const replay = await request(api + confirmationPath, { body: {}, token: ownerToken, expected: 201 });
+    assert.deepEqual(replay.result, confirmedProposal.result);
+
+    const rejectedTitle = 'tarefa fictícia que será rejeitada';
+    await quickInput.fill(rejectedTitle);
+    const [otherPrepared] = await Promise.all([
+      page.waitForResponse(response => response.url() === api + '/ai/parse'),
+      page.getByRole('button', { name: 'Propor', exact: true }).click(),
+    ]);
+    const rejectedDraft = (await otherPrepared.json()).proposal;
+    const rejectedCard = page.getByRole('article').filter({ hasText: rejectedDraft.summary });
+    await rejectedCard.getByRole('button', { name: 'Rejeitar', exact: true }).focus();
+    await page.keyboard.press('Enter');
+    await rejectedCard.getByText('Rejeitada', { exact: true }).waitFor();
+    const afterProposals = await request(api + '/export/json', { token: ownerToken });
+    assert.equal(afterProposals.data.tasks.filter(record => record.title === proposalTitle).length, 1);
+    assert.ok(!afterProposals.data.tasks.some(record => record.title === rejectedTitle));
+
     await page.goto(web + '/hoje/');
     const skip = page.getByRole('button', { name: 'Pular ocorrência: ' + generatedRoutineTitle });
     await skip.focus();

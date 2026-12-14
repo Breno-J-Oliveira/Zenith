@@ -1,6 +1,7 @@
 import { Injectable, Logger, NotFoundException, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
 import { AgentService } from './agent.service';
+import { AgentProposalService } from './agent-proposal.service';
 
 /**
  * ChatService — gerencia threads e mensagens do chat com a IA.
@@ -21,6 +22,7 @@ export class ChatService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly agentService: AgentService,
+    private readonly proposals: AgentProposalService,
   ) {}
 
   // ─── THREADS ──────────────────────────────────────────────
@@ -47,7 +49,7 @@ export class ChatService {
       },
     });
     if (!thread) throw new NotFoundException('Thread não encontrada');
-    return thread;
+    return { ...thread, proposals: await this.proposals.list(userId, id) };
   }
 
   async createThread(userId: string, title?: string) {
@@ -71,70 +73,39 @@ export class ChatService {
   // ─── MENSAGENS ────────────────────────────────────────────
 
   async sendMessage(userId: string, threadId: string, content: string) {
-    // 1. Buscar thread + histórico (precisa para enviar ao Gemini)
-    const thread = await this.getThread(userId, threadId);
-
-    // 2. Salvar mensagem do usuário
-    const userMessage = await this.prisma.chatMessage.create({
-      data: {
-        threadId,
-        role: 'user',
-        content,
+    const trimmed = typeof content === 'string' ? content.trim() : '';
+    if (!trimmed || trimmed.length > 4000) {
+      throw new BadRequestException('Informe uma mensagem de 1 a 4000 caracteres.');
+    }
+    const thread = await this.prisma.chatThread.findFirst({
+      where: { id: threadId, userId },
+      include: {
+        messages: {
+          where: { role: { in: ['user', 'assistant'] } },
+          orderBy: { createdAt: 'desc' }, take: 6,
+        },
       },
     });
+    if (!thread) throw new NotFoundException('Thread não encontrada');
 
-    // 3. Converter histórico para o formato do Gemini
-    //    (só user/assistant — mensagens 'tool' são apenas log, não fazem parte do chat do modelo)
-    const history = thread.messages
-      .filter((m) => m.role === 'user' || m.role === 'assistant')
-      .map((m) => ({
-        role: (m.role === 'user' ? 'user' : 'model') as 'user' | 'model',
-        parts: [{ text: m.content }],
-      }));
-
-    // 4. Processar com o agente (function calling nativo do Gemini)
-    //    Com fallback gracioso se o provedor estiver sobrecarregado.
+    const userMessage = await this.prisma.chatMessage.create({
+      data: { threadId, role: 'user', content: trimmed },
+    });
+    const history = thread.messages.reverse().map(m => ({
+      role: (m.role === 'user' ? 'user' : 'model') as 'user' | 'model',
+      parts: [{ text: m.content }],
+    }));
     let result;
     try {
-      // Validação: rejeita mensagens vazias ou excessivamente longas
-      const trimmed = content?.trim() ?? '';
-      if (!trimmed) {
-        throw new BadRequestException('Mensagem vazia');
-      }
-      if (trimmed.length > 4000) {
-        throw new BadRequestException('Mensagem muito longa (máx 4000 caracteres)');
-      }
-      result = await this.agentService.process(userId, trimmed, history);
-    } catch (err: any) {
-      // Se for BadRequest, propaga para o controller retornar 400
-      if (err?.status === 400) throw err;
-      this.logger.error(`Agent falhou: ${err.message}`);
-      result = {
-        text: '⚠️ A IA está temporariamente sobrecarregada (erro do provedor). Tente novamente em alguns segundos.',
-        toolCalls: [],
-        source: 'fallback' as const,
-      };
+      result = await this.agentService.process(userId, threadId, trimmed, history);
+    } catch {
+      this.logger.warn('Falha ao preparar operações do assistente.');
+      result = { text: 'O assistente está temporariamente indisponível.', proposals: [] };
     }
-
-    // 5. Salvar resposta do assistente com as tool calls
     const assistantMessage = await this.prisma.chatMessage.create({
-      data: {
-        threadId,
-        role: 'assistant',
-        content: result.text,
-        toolCalls: result.toolCalls.length > 0 ? JSON.stringify(result.toolCalls) : null,
-      },
+      data: { threadId, role: 'assistant', content: result.text },
     });
-
-    // 6. Atualizar thread (bumped updatedAt)
-    await this.prisma.chatThread.update({
-      where: { id: threadId },
-      data: { updatedAt: new Date() },
-    });
-
-    return {
-      userMessage,
-      assistantMessage,
-    };
+    await this.prisma.chatThread.update({ where: { id: threadId }, data: { updatedAt: new Date() } });
+    return { userMessage, assistantMessage, proposals: result.proposals };
   }
 }

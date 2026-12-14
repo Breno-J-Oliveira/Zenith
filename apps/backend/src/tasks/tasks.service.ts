@@ -25,12 +25,12 @@ export class TasksService {
     private readonly prisma: PrismaService,
   ) {}
 
-  async create(userId: string, dto: CreateTaskDTO): Promise<Task> {
+  async create(userId: string, dto: CreateTaskDTO, tx: Prisma.TransactionClient = this.prisma): Promise<Task> {
     // Se goalId for fornecido, valida ownership
     if (dto.goalId) {
-      await this.goalsService.findOne(userId, dto.goalId);
+      await this.goalsService.findOne(userId, dto.goalId, tx);
     }
-    const record = await this.prisma.task.create({
+    const record = await tx.task.create({
       data: {
         userId,
         goalId: dto.goalId || null,

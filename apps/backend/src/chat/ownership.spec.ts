@@ -4,8 +4,6 @@ import { NotFoundException } from '@nestjs/common';
 import { AIService } from '../ai/ai.service';
 import { CalendarService } from '../calendar/calendar.service';
 import { ConflictResolver } from '../shared/conflict-resolver.service';
-import { AgentService } from './agent.service';
-import { ChatService } from './chat.service';
 
 const date = '2026-11-20';
 const firstUser = 'account-a';
@@ -60,75 +58,62 @@ test('calendar scopes reads and rescheduling to the authenticated account', asyn
   );
 });
 
-test('parser, log and briefing use the supplied authenticated account', async () => {
+test('parser proposes for the current account, without writing domain data or prompt logs', async () => {
   const goals = {
-    findAll: async (userId: string) => [{ id: userId, title: `Goal ${userId}` }],
+    findAll: async (userId: string) => [{ id: userId, title: 'Goal ' + userId }],
     getTasks: async () => [],
     getProgress: async (userId: string, goalId: string) => {
       assert.equal(userId, goalId);
       return 50;
     },
   };
-  const routineOwners: string[] = [];
   const routines = {
-    create: async (userId: string) => { routineOwners.push(userId); return { id: userId }; },
+    create: async () => assert.fail('Parser must not write a routine'),
     getTasksForDate: async () => [],
     findAll: async () => [],
   };
-  const logs: Array<{ userId: string; input: string; result: string }> = [];
-  const prisma = {
-    aILog: {
-      create: async ({ data }: { data: (typeof logs)[number] }) => { logs.push(data); },
-      findMany: async ({ where }: { where: { userId: string } }) =>
-        logs.filter(log => log.userId === where.userId).map(log => ({ ...log, id: log.userId, timestamp: new Date(date) })),
+  const owners: string[] = [];
+  const proposals = {
+    prepare: async (userId: string, tool: string) => {
+      assert.equal(tool, 'create_routine');
+      return { userId };
+    },
+    save: async (userId: string, threadId: string | null, drafts: { userId: string }[]) => {
+      assert.equal(threadId, null);
+      assert.equal(drafts[0].userId, userId);
+      owners.push(userId);
+      return [{ id: userId, status: 'PENDING' }];
     },
   };
-  const ai = new AIService(goals as any, routines as any, { findAll: async () => [] } as any, prisma as any);
+  const prisma = {
+    aILog: { create: async () => assert.fail('Parser must not store prompts') },
+  };
+  const ai = new AIService(goals as any, routines as any, { findAll: async () => [] } as any, prisma as any, proposals as any);
   Object.assign(ai, { geminiProvider: {
     parse: async () => ({ intent: 'CREATE_ROUTINE', payload: { title: 'Study', frequency: 'daily', time: '08:00' } }),
   } });
 
-  await ai.parse(firstUser, 'First input');
-  await ai.parse(secondUser, 'Second input');
-  assert.deepEqual(routineOwners, [firstUser, secondUser]);
-  assert.deepEqual((await ai.getLog(firstUser)).map(log => log.input), ['First input']);
+  assert.equal((await ai.parse(firstUser, 'First input')).proposal?.status, 'PENDING');
+  assert.equal((await ai.parse(secondUser, 'Second input')).proposal?.status, 'PENDING');
+  assert.deepEqual(owners, [firstUser, secondUser]);
+
+  Object.assign(proposals, {
+    prepare: async (userId: string, tool: string, args: { date: string; category: string }) => {
+      assert.equal(tool, 'log_expense');
+      assert.equal(args.date, '2026-12-12');
+      assert.equal(args.category, 'Alimentação');
+      return { userId };
+    },
+  });
+  Object.assign(ai, { geminiProvider: {
+    parse: async () => ({
+      intent: 'LOG_EXPENSE',
+      payload: { description: 'Café fictício', amount: 8, category: 'alimentação', date: '2026-12-13T01:00:00Z' },
+    }),
+  } });
+  assert.equal((await ai.parse(firstUser, 'Gasto fictício')).proposal?.status, 'PENDING');
 
   Object.assign(ai, { geminiProvider: null });
   assert.match((await ai.getBriefing(firstUser)).text, /Goal account-a/);
   assert.doesNotMatch((await ai.getBriefing(firstUser)).text, /Goal account-b/);
-});
-
-test('chat agent uses the conversation owner for tool writes and audit records', async () => {
-  const writes: string[] = [];
-  const logOwners: string[] = [];
-  const prisma = {
-    chatThread: {
-      findFirst: async ({ where }: { where: { id: string; userId: string } }) =>
-        where.userId === firstUser ? { id: where.id, messages: [] } : null,
-      update: async () => undefined,
-    },
-    chatMessage: { create: async ({ data }: { data: unknown }) => data },
-    aILog: { create: async ({ data }: { data: { userId: string } }) => { logOwners.push(data.userId); } },
-  };
-  const tasks = { create: async (userId: string, dto: { title: string }) => {
-    writes.push(userId);
-    return { id: 'created', title: dto.title };
-  } };
-  const agent = new AgentService(prisma as any, null, tasks as any, null, null, null);
-  Object.assign(agent, { genAI: { getGenerativeModel: () => ({ startChat: () => ({
-    sendMessage: async (message: string | unknown[]) => ({
-      response: {
-        functionCalls: () => typeof message === 'string'
-          ? [{ name: 'create_task', args: { title: 'Study', userId: secondUser } }]
-          : [],
-        text: () => 'Created',
-      },
-    }),
-  }) }) } });
-  const chat = new ChatService(prisma as any, agent);
-
-  await assert.rejects(chat.sendMessage(secondUser, 'thread-a', 'Study'), NotFoundException);
-  await chat.sendMessage(firstUser, 'thread-a', 'Study');
-  assert.deepEqual(writes, [firstUser]);
-  assert.deepEqual(logOwners, [firstUser]);
 });

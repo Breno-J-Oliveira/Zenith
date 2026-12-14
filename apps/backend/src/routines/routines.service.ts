@@ -12,8 +12,8 @@ import {
 export class RoutinesService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async create(userId: string, dto: CreateRoutineDTO): Promise<Routine> {
-    const record = await this.prisma.routine.create({
+  async create(userId: string, dto: CreateRoutineDTO, tx: Prisma.TransactionClient = this.prisma): Promise<Routine> {
+    const record = await tx.routine.create({
       data: {
         userId,
         title: dto.title,
@@ -38,15 +38,15 @@ export class RoutinesService {
     return records.map(r => this.toRoutine(r));
   }
 
-  async findOne(userId: string, id: string): Promise<Routine> {
-    const record = await this.prisma.routine.findFirst({ where: { id, userId } });
+  async findOne(userId: string, id: string, tx: Prisma.TransactionClient = this.prisma): Promise<Routine> {
+    const record = await tx.routine.findFirst({ where: { id, userId } });
     if (!record) throw new NotFoundException(`Routine ${id} not found`);
     return this.toRoutine(record);
   }
 
-  async update(userId: string, id: string, dto: UpdateRoutineDTO): Promise<Routine> {
-    await this.findOne(userId, id); // ownership
-    const record = await this.prisma.routine.update({
+  async update(userId: string, id: string, dto: UpdateRoutineDTO, tx: Prisma.TransactionClient = this.prisma): Promise<Routine> {
+    await this.findOne(userId, id, tx); // ownership
+    const record = await tx.routine.update({
       where: { id },
       data: {
         ...(dto.title !== undefined && { title: dto.title }),
@@ -83,9 +83,9 @@ export class RoutinesService {
     return { created };
   }
 
-  async generateTasks(userId: string, routineId: string, days: number = 7): Promise<Task[]> {
+  async generateTasks(userId: string, routineId: string, days: number = 7, tx?: Prisma.TransactionClient): Promise<Task[]> {
     this.validateDays(days);
-    return this.generateForRoutine(userId, routineId, days, getCivilDate(), false);
+    return this.generateForRoutine(userId, routineId, days, getCivilDate(), false, tx);
   }
 
   private validateDays(days: number) {
@@ -100,8 +100,9 @@ export class RoutinesService {
     days: number,
     from: string,
     activeOnly: boolean,
+    transaction?: Prisma.TransactionClient,
   ): Promise<Task[]> {
-    return this.prisma.$transaction(async (tx) => {
+    const generate = async (tx: Prisma.TransactionClient) => {
       // SQLite serializa as escritas. Adquire a trava antes de ler a série e as tarefas.
       const { count } = await tx.routine.updateMany({
         where: { id: routineId, userId, ...(activeOnly && { active: true }) },
@@ -113,7 +114,8 @@ export class RoutinesService {
       }
       const routine = await tx.routine.findUniqueOrThrow({ where: { id: routineId } });
       return this.generateOccurrences(tx, userId, this.toRoutine(routine), days, from);
-    });
+    };
+    return transaction ? generate(transaction) : this.prisma.$transaction(generate);
   }
 
   private async generateOccurrences(
@@ -174,8 +176,8 @@ export class RoutinesService {
     return records.map(r => this.toRoutineTask(r));
   }
 
-  async getTasksForDate(userId: string, date: string): Promise<Task[]> {
-    const records = await this.prisma.task.findMany({
+  async getTasksForDate(userId: string, date: string, tx: Prisma.TransactionClient = this.prisma): Promise<Task[]> {
+    const records = await tx.task.findMany({
       where: { userId, routineId: { not: null }, date, status: { not: 'CANCELLED' } },
       orderBy: { time: 'asc' },
     });
@@ -195,12 +197,12 @@ export class RoutinesService {
     throw new ConflictException('Uma ocorrência concluída não pode ser pulada.');
   }
 
-  async updateGeneratedTask(userId: string, id: string, updates: Partial<Task> & { time?: string }): Promise<Task | null> {
+  async updateGeneratedTask(userId: string, id: string, updates: Partial<Task> & { time?: string }, tx: Prisma.TransactionClient = this.prisma): Promise<Task | null> {
     // Valida ownership
-    const existing = await this.prisma.task.findFirst({ where: { id, userId } });
+    const existing = await tx.task.findFirst({ where: { id, userId } });
     if (!existing) throw new NotFoundException(`Task ${id} not found`);
 
-    const record = await this.prisma.task.update({
+    const record = await tx.task.update({
       where: { id },
       data: {
         ...(updates.date !== undefined && { date: updates.date }),

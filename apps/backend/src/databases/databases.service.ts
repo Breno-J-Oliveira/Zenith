@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
 
@@ -99,8 +100,8 @@ export class DatabasesService {
     });
   }
 
-  async findOne(userId: string, id: string) {
-    const database = await this.prisma.database.findFirst({
+  async findOne(userId: string, id: string, tx: Prisma.TransactionClient = this.prisma) {
+    const database = await tx.database.findFirst({
       where: { id, userId },
       include: {
         properties: { orderBy: { order: 'asc' } },
@@ -118,8 +119,8 @@ export class DatabasesService {
     pageId?: string;
     isPreset?: boolean;
     presetType?: string;
-  }) {
-    return this.prisma.database.create({
+  }, tx: Prisma.TransactionClient = this.prisma) {
+    return tx.database.create({
       data: {
         ...data,
         userId,
@@ -158,15 +159,15 @@ export class DatabasesService {
     name: string;
     type: string;
     options?: string;
-  }) {
-    await this.findOne(userId, databaseId);
+  }, tx: Prisma.TransactionClient = this.prisma) {
+    await this.findOne(userId, databaseId, tx);
 
-    const lastProperty = await this.prisma.property.findFirst({
+    const lastProperty = await tx.property.findFirst({
       where: { databaseId },
       orderBy: { order: 'desc' },
     });
 
-    return this.prisma.property.create({
+    return tx.property.create({
       data: {
         ...data,
         databaseId,
@@ -200,10 +201,10 @@ export class DatabasesService {
    * { propertyName: value } OU { propertyId: value } e converte
    * internamente para o formato { propertyId: value } armazenado.
    */
-  async addRow(userId: string, databaseId: string, data: { values: Record<string, any> | string; coverImage?: string }) {
-    await this.findOne(userId, databaseId);
+  async addRow(userId: string, databaseId: string, data: { values: Record<string, any> | string; coverImage?: string }, tx: Prisma.TransactionClient = this.prisma) {
+    await this.findOne(userId, databaseId, tx);
 
-    const database = await this.prisma.database.findUnique({
+    const database = await tx.database.findUnique({
       where: { id: databaseId },
       include: { properties: true },
     });
@@ -227,12 +228,12 @@ export class DatabasesService {
       }
     }
 
-    const lastRow = await this.prisma.row.findFirst({
+    const lastRow = await tx.row.findFirst({
       where: { databaseId },
       orderBy: { order: 'desc' },
     });
 
-    return this.prisma.row.create({
+    return tx.row.create({
       data: {
         databaseId,
         values: JSON.stringify(normalized),
@@ -313,12 +314,12 @@ export class DatabasesService {
    * Cria um database a partir de um preset.
    * Cria o database + propriedades + view padrão "Tabela" atomicamente.
    */
-  async createFromPreset(userId: string, presetType: string) {
+  async createFromPreset(userId: string, presetType: string, tx: Prisma.TransactionClient = this.prisma) {
     const preset = DATABASE_PRESETS[presetType];
     if (!preset) throw new NotFoundException(`Preset '${presetType}' não encontrado`);
 
     // Cria o database com view padrão
-    const database = await this.prisma.database.create({
+    const database = await tx.database.create({
       data: {
         userId,
         title: preset.title,
@@ -336,7 +337,7 @@ export class DatabasesService {
     });
 
     // Cria as propriedades
-    await this.prisma.property.createMany({
+    await tx.property.createMany({
       data: preset.properties.map((p) => ({
         databaseId: database.id,
         name: p.name,
@@ -346,7 +347,7 @@ export class DatabasesService {
       })),
     });
 
-    return this.findOne(userId, database.id);
+    return this.findOne(userId, database.id, tx);
   }
 
   /**
@@ -354,18 +355,18 @@ export class DatabasesService {
    * "gastei 25 no pastel" — vai pro preset Finanças).
    * Cria o preset automaticamente se ainda não existir.
    */
-  async addRowToPreset(userId: string, presetType: string, values: Record<string, any>) {
+  async addRowToPreset(userId: string, presetType: string, values: Record<string, any>, tx: Prisma.TransactionClient = this.prisma) {
     // Encontra o database preset existente ou cria um novo
-    let database = await this.prisma.database.findFirst({
+    let database = await tx.database.findFirst({
       where: { userId, presetType, isPreset: true },
     });
     if (!database) {
-      const created = await this.createFromPreset(userId, presetType);
-      database = await this.prisma.database.findUnique({ where: { id: created.id } });
+      const created = await this.createFromPreset(userId, presetType, tx);
+      database = await tx.database.findUnique({ where: { id: created.id } });
     }
     if (!database) throw new NotFoundException('Falha ao criar/encontrar database preset');
 
-    return this.addRow(userId, database.id, { values });
+    return this.addRow(userId, database.id, { values }, tx);
   }
 
   // ─── Helpers de ownership ──────────────────────────────────

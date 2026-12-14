@@ -2,7 +2,8 @@
 
 import { MessageCircle } from 'lucide-react';
 import { useState, useEffect, useRef } from 'react';
-import { API, apiGet, apiPost, apiDelete } from '@/lib/api';
+import { apiGet, apiPost, apiDelete } from '@/lib/api';
+import { ProposalCard, type Proposal } from './ProposalCard';
 
 interface Message {
   id: string;
@@ -16,6 +17,7 @@ interface Thread {
   id: string;
   title: string;
   messages: Message[];
+  proposals?: Proposal[];
   _count: { messages: number };
 }
 
@@ -113,10 +115,11 @@ export function ChatPanel({ isOpen, onClose }: { isOpen: boolean; onClose: () =>
     try {
       const data = await apiPost<any>(`/chat/threads/${activeThread.id}/messages`, { content });
 
-      setActiveThread(prev => prev ? {
+      setActiveThread(prev => prev?.id === activeThread.id ? {
         ...prev,
         messages: [...prev.messages.filter(m => m.id !== tempUserMsg.id), data.userMessage, data.assistantMessage],
-      } : null);
+        proposals: [...(prev.proposals ?? []), ...(data.proposals ?? [])],
+      } : prev);
     } catch (err) {
       console.error('Erro ao enviar mensagem:', err);
     } finally {
@@ -320,6 +323,16 @@ export function ChatPanel({ isOpen, onClose }: { isOpen: boolean; onClose: () =>
                 </div>
               );
             })}
+            {activeThread.proposals?.map(proposal => (
+              <ProposalCard
+                key={proposal.id}
+                proposal={proposal}
+                onDecision={updated => setActiveThread(current => current?.id === activeThread.id ? {
+                  ...current,
+                  proposals: current.proposals?.map(item => item.id === updated.id ? updated : item),
+                } : current)}
+              />
+            ))}
             {loading && (
               <div className="flex justify-start animate-fade-in">
                 <div className="bg-[var(--color-surface-2)] rounded-2xl rounded-bl-md px-4 py-3 shadow-sm">

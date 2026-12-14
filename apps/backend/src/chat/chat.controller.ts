@@ -7,11 +7,25 @@ import {
   Param,
 } from '@nestjs/common';
 import { ChatService } from './chat.service';
+import { AgentProposalService } from './agent-proposal.service';
 import { CurrentUser, ZenithUser } from '../auth/current-user.decorator';
 
 @Controller('chat')
 export class ChatController {
-  constructor(private readonly chatService: ChatService) {}
+  constructor(
+    private readonly chatService: ChatService,
+    private readonly proposals: AgentProposalService,
+  ) {}
+
+  @Post('proposals/:id/confirm')
+  confirmProposal(@CurrentUser() user: ZenithUser, @Param('id') id: string) {
+    return this.proposals.decide(user.id, id, 'confirm');
+  }
+
+  @Post('proposals/:id/reject')
+  rejectProposal(@CurrentUser() user: ZenithUser, @Param('id') id: string) {
+    return this.proposals.decide(user.id, id, 'reject');
+  }
 
   // ─── THREADS ──────────────────────────────────────────────
 

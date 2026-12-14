@@ -1,12 +1,13 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { getCivilDate } from '../../../../packages/shared/src/civil-date';
 import { aiProvider } from '../../../../packages/shared/src/ai';
-import { ParsedAIResult, AILogEntry, RoutinePayload, AppointmentPayload } from '../../../../packages/shared/src/types';
+import { ParsedAIResult, AILogEntry } from '../../../../packages/shared/src/types';
 import { GeminiProvider } from './gemini.provider';
 import { GoalsService } from '../goals/goals.service';
 import { RoutinesService } from '../routines/routines.service';
 import { SchedulerService } from '../scheduler/scheduler.service';
 import { PrismaService } from '../prisma.service';
+import { AgentProposalService, isWriteTool } from '../chat/agent-proposal.service';
 
 @Injectable()
 export class AIService {
@@ -18,6 +19,7 @@ export class AIService {
     private readonly routinesService: RoutinesService,
     private readonly schedulerService: SchedulerService,
     private readonly prisma: PrismaService,
+    private readonly proposals: AgentProposalService,
   ) {
     try {
       this.geminiProvider = new GeminiProvider();
@@ -27,15 +29,18 @@ export class AIService {
     }
   }
 
-  async parse(userId: string, text: string): Promise<ParsedAIResult & { source: 'gemini' | 'mock'; sideEffect?: any }> {
+  async parse(userId: string, input: string) {
+    const text = typeof input === 'string' ? input.trim() : '';
+    if (!text || text.length > 4000) {
+      throw new BadRequestException('Informe uma mensagem de 1 a 4000 caracteres.');
+    }
     let result: ParsedAIResult;
     let source: 'gemini' | 'mock' = 'gemini';
-
     if (this.geminiProvider) {
       try {
         result = await this.geminiProvider.parse(text);
-      } catch (err) {
-        this.logger.warn(`Gemini falhou (${err.message}). Caindo para MockAIProvider.`);
+      } catch {
+        this.logger.warn('Provedor de IA indisponível. Usando o analisador local.');
         result = await aiProvider.parse(text);
         source = 'mock';
       }
@@ -44,39 +49,22 @@ export class AIService {
       source = 'mock';
     }
 
-    let sideEffect: any = undefined;
-
-    if (result.intent === 'CREATE_ROUTINE' && result.payload) {
-      const payload = result.payload as RoutinePayload;
-      const routine = await this.routinesService.create(userId, {
-        title: payload.title,
-        frequency: payload.frequency,
-        time: payload.time,
-        duration: payload.duration,
-      });
-      sideEffect = { type: 'routine_created', routine };
+    const tool = result.intent.toLowerCase();
+    if (!isWriteTool(tool) || !result.payload) {
+      return { source, proposal: null, message: 'Nenhuma proposta foi preparada. Especifique o que deseja organizar.' };
     }
-
-    if (result.intent === 'CREATE_APPOINTMENT' && result.payload) {
-      const payload = result.payload as AppointmentPayload;
-      const reorgResult = await this.schedulerService.createAppointment(userId, {
-        title: payload.title,
-        date: payload.date,
-        startTime: payload.startTime,
-        endTime: payload.endTime,
-      });
-      sideEffect = { type: 'appointment_created', reorganization: reorgResult };
-    }
-
-    await this.prisma.aILog.create({
-      data: {
-        userId,
-        input: text,
-        result: JSON.stringify(result),
-      },
-    });
-
-    return { ...result, source, sideEffect };
+    const args = tool === 'log_expense' && 'amount' in result.payload
+      ? {
+        ...result.payload,
+        category: result.payload.category?.replace(/^./u, first => first.toLocaleUpperCase('pt-BR')),
+        date: result.payload.date?.includes('T')
+          ? getCivilDate(new Date(result.payload.date))
+          : result.payload.date,
+      }
+      : result.payload;
+    const draft = await this.proposals.prepare(userId, tool, args);
+    const [proposal] = await this.proposals.save(userId, null, [draft]);
+    return { source, proposal, message: 'Uma proposta aguarda confirmação.' };
   }
 
   async getLog(userId: string): Promise<AILogEntry[]> {
@@ -132,8 +120,8 @@ export class AIService {
         const prompt = `Você é o assistente do Zenith. Gere um briefing diário curto e amigável (máximo 3 frases) baseado nos dados abaixo. Comece com "Bom dia!" ou saudação apropriada. Seja encorajador mas conciso.
 
 Dados do dia ${today}:
-- ${allTodayItems.length} itens agendados: ${allTodayItems.map(i => `${i.title} (${i.type}, ${i.time})`).join(', ') || 'nenhum'}
-- ${goals.length} metas ativas: ${goalProgress.map(g => `${g.title} em ${g.progress}%`).join(', ') || 'nenhuma'}
+- ${allTodayItems.length} itens agendados: ${allTodayItems.slice(0, 12).map(i => `${i.title} (${i.type}, ${i.time})`).join(', ') || 'nenhum'}
+- ${goals.length} metas ativas: ${goalProgress.slice(0, 12).map(g => `${g.title} em ${g.progress}%`).join(', ') || 'nenhuma'}
 - ${activeRoutines.length} rotinas ativas
 
 Gere apenas o texto do briefing, sem JSON.`;
