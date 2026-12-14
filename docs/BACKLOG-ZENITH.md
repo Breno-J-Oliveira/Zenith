@@ -218,3 +218,10 @@ As dependências apontam para a principal condição de entrega. Segurança, dad
 ## Regra de execução
 
 A primeira fatia percorre **Z-003 → Z-004 → Z-005** e foi verificada em fixture. Antes de ampliar o escopo, fechar as verificações restantes da auditoria e medir o valor da jornada no piloto. Preparar cada proposta seguinte com aceite verificável e ambiente isolado.
+
+
+## Fila de retomada — 14/12/2026
+
+A ordem atual de desenvolvimento está detalhada no plano de produto: Z-056 (segunda a sexta), planejamento do dia, revisão semanal Z-012/Z-072, prévia da agenda Z-011 e histórico/proteção dos dados Z-093. Os itens iniciais concluídos continuam como base e não devem ser reimplementados.
+
+**Z-056 permanece parcial:** esta fatia adiciona `weekdays` ao contrato existente, à tela de Rotinas, à geração compartilhada com lembretes, ao JSON e às ferramentas de IA. Seleção livre de dias e edição de série ainda estão abertas. Não há migração nem atualização dos dados do piloto. Aceite e limitações constam no plano.

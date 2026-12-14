@@ -110,3 +110,27 @@ As fases são gates de evidência. M1 passou em ambiente local isolado. A jornad
 1. Completar a auditoria da revisão candidata. Repetir a exclusão na jornada de navegador, verificar a limitação HTTP e fechar os trabalhos pendentes de IA e integridade dos dados em suas entregas.
 2. Selecionar a versão do piloto e avaliar os 14 dias com o roteiro e a linha de base. Tratar a medição como inconclusiva se a amostra de capturas comparáveis ficar abaixo do definido.
 3. Decidir sobre uma beta por convite com base nos resultados do piloto. Antes de convidar, verificar o ambiente autorizado, a restauração, o rollback, a privacidade e o suporte.
+
+
+## Retomada de desenvolvimento — 14/12/2026
+
+A estabilização técnica da M1 avançou na cópia isolada: as entregas da auditoria, correções de dependências e verificações estão registradas em AUDITORIA-A061180-EXECUCAO.md e AUDITORIA-DEPENDENCIAS.md. Isso não equivale a concluir o piloto M2, validar a coorte M3 ou lançar M4. Uso diário real, celular físico e operação no ambiente de publicação continuam pendentes. Não alterar dados do piloto nem publicar esta branch nesta rodada.
+
+Ordem de execução ao cruzar o backlog com as propostas de evolução:
+
+1. **Z-056: rotinas de segunda a sexta.** Primeira fatia: criar, editar, persistir, gerar ocorrências sem finais de semana e aceitar transferência JSON. Preservar as frequências antigas e a identidade das ocorrências. Não requer migração de banco. Seleção livre de dias e alterações de uma ocorrência ou de toda a série seguem para outra fatia.
+2. **Planejamento do dia:** confirmar no piloto o que falta entre a triagem existente e escolher prioridades que caibam no tempo disponível; aproveitar duração e compromissos existentes antes de criar outra superfície.
+3. **Z-012/Z-072: revisão semanal acionável:** permitir dar destino às pendências na própria revisão e medir o abandono desse fluxo.
+4. **Z-011: prévia de reorganização da agenda:** mostrar os deslocamentos propostos e exigir confirmação antes de gravar; preservar isolamento e atomicidade.
+5. **Histórico e proteção dos dados:** registrar adiamentos que sustentem uma revisão confiável e concluir Z-093 antes de ampliar a coorte externa.
+
+A ordem prioriza reduzir repetição manual e fechar o ciclo capturar → planejar → executar → revisar. Celular real e coleta dos 14 dias devem ocorrer em paralelo ao desenvolvimento. Novas integrações, cliente nativo e expansão comercial ficam para depois desses sinais.
+
+**Aceite da primeira fatia:** segunda a sexta aparece no formulário; a API persiste a frequência; em 14 dias consecutivos são geradas dez ocorrências; sábado e domingo ficam de fora; repetir a geração não duplica tarefas; JSON preserva a frequência; diário, semanal e mensal mantêm seus contratos. Segunda a sexta inclui feriados, sem calendário de feriados implícito. Alterar frequência não apaga nem rearranja ocorrências já geradas.
+
+**Próximos três passos:** validar a fatia com dados fictícios; observar a rotina diária para delimitar o planejamento do dia; implementar as ações da revisão semanal com os critérios de aceite definidos a partir dessa observação.
+
+
+**Verificação técnica desta fatia:** compilação TypeScript do backend e checagem `tsc --noEmit --incremental false` da web concluídas sem erros. A suíte compilada do backend passou com 83 testes, zero falhas, incluindo persistência de `weekdays`, dez ocorrências em 14 dias sem duplicação e aceitação no JSON. Os testes usam bases descartáveis. A nova opção visual ainda precisa de verificação no navegador; o piloto não foi atualizado. O provedor Gemini real não foi chamado.
+
+Lint direcionado dos arquivos backend e da tela de Rotinas concluído com zero erros; a tela mantém dois avisos em efeitos React de carregamento/abertura do formulário, em trechos não alterados nesta fatia. `git diff --check` também passou.

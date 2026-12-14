@@ -3,12 +3,12 @@ import type {
   CreateRoutineDTO, RoutineFrequency, UpdateRoutineDTO,
 } from '../../../../packages/shared/src/types';
 
-const frequencies = ['daily', 'weekly', 'monthly'] as const;
+const frequencies = ['daily', 'weekdays', 'weekly', 'monthly'] as const;
 const clockTime = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 
 class RoutineSettings {
   @ValidateIf((_, value) => value !== undefined)
-  @IsIn(frequencies, { message: 'Escolha a frequência diária, semanal ou mensal.' })
+  @IsIn(frequencies, { message: 'Escolha a frequência diária, de segunda a sexta, semanal ou mensal.' })
   frequency?: RoutineFrequency;
 
   @ValidateIf((_, value) => value !== undefined)

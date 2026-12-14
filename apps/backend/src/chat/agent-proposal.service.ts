@@ -100,7 +100,7 @@ export function parseWriteTool(tool: ToolName, raw: unknown) {
       if (!Number.isInteger(duration)) invalid();
       return { tool, args: {
         title: title(), time: time(args.time), duration,
-        frequency: choice(args.frequency ?? 'daily', ['daily', 'weekly', 'monthly'] as const),
+        frequency: choice(args.frequency ?? 'daily', ['daily', 'weekdays', 'weekly', 'monthly'] as const),
       } };
     }
     case 'create_appointment': {

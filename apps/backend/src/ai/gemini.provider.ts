@@ -11,7 +11,7 @@ INTENTS possíveis:
 - LOG_EXPENSE: registrar gasto (extrair amount, category, description)
 - CREATE_GOAL: criar meta (extrair title, deadline, category)
 - CREATE_TASK: criar tarefa simples (extrair title, date)
-- CREATE_ROUTINE: criar rotina recorrente (extrair title, frequency: daily/weekly/monthly, time, duration em minutos)
+- CREATE_ROUTINE: criar rotina recorrente (extrair title, frequency: daily/weekdays/weekly/monthly, time, duration em minutos)
 - CREATE_APPOINTMENT: criar compromisso pontual que dispara reorganização de rotina (extrair title, date, startTime, endTime)
 - UNKNOWN: não conseguiu identificar
 
@@ -134,7 +134,7 @@ export class GeminiProvider {
       case 'CREATE_ROUTINE':
         return {
           title: String(payload.title || ''),
-          frequency: (['daily', 'weekly', 'monthly'].includes(payload.frequency) ? payload.frequency : 'daily') as 'daily' | 'weekly' | 'monthly',
+          frequency: (['daily', 'weekdays', 'weekly', 'monthly'].includes(payload.frequency) ? payload.frequency : 'daily') as 'daily' | 'weekdays' | 'weekly' | 'monthly',
           time: String(payload.time || '08:00'),
           duration: Number(payload.duration) || 60,
         } as RoutinePayload;

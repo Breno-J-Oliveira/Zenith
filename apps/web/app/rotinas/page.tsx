@@ -11,6 +11,7 @@ import { apiDelete, apiGet, apiPatch, apiPost } from '@/lib/api';
 
 const frequencyLabels: Record<Routine['frequency'], string> = {
   daily: 'Diária',
+  weekdays: 'Segunda a sexta',
   weekly: 'Semanal',
   monthly: 'Mensal',
 };
@@ -19,6 +20,7 @@ const weekdays = new Intl.DateTimeFormat('pt-BR', { weekday: 'long', timeZone: '
 
 function recurrence(routine: Routine) {
   if (routine.frequency === 'daily') return 'Todos os dias';
+  if (routine.frequency === 'weekdays') return 'De segunda a sexta, inclusive feriados';
   const anchor = civilDateAnchor(getCivilDate(new Date(routine.createdAt)));
   return routine.frequency === 'weekly'
     ? `Toda ${weekdays.format(anchor)}`
@@ -155,7 +157,7 @@ function RoutineContent() {
                 onChange={event => setDraft(current => ({ ...current, duration: event.target.value }))} />
             </label>
           </div>
-          {!editing && draft.frequency !== 'daily' && (
+          {!editing && (draft.frequency === 'weekly' || draft.frequency === 'monthly') && (
             <p className="text-sm text-[var(--color-text-secondary)]">
               {draft.frequency === 'weekly' ? 'A rotina se repete no dia da semana em que foi criada.' : 'A rotina se repete no dia do mês em que foi criada, nos meses com esse dia.'}
             </p>

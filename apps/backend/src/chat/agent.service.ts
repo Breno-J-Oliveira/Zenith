@@ -36,7 +36,7 @@ REGRAS:
 6. Respostas em português, amigáveis e concisas. Sem jargão técnico. Sem JSON cru para o usuário final.
 7. Datas no formato ISO (YYYY-MM-DD). Horas no formato HH:MM (24h).
 8. Categorias de meta válidas: pessoal, trabalho, financeiro, saude, estudo.
-9. Frequência de rotina: daily, weekly, monthly.
+9. Frequência de rotina: daily, weekdays, weekly, monthly.
 10. Se você não souber o que fazer, peça esclarecimento de forma amigável.
 
 Lembre-se: você é um assistente conversacional com memória. O histórico da conversa é fornecido a cada mensagem.`;
@@ -179,7 +179,7 @@ export class AgentService {
               type: SchemaType.OBJECT,
               properties: {
                 title: { type: SchemaType.STRING },
-                frequency: { type: SchemaType.STRING, format: 'enum', enum: ['daily', 'weekly', 'monthly'] },
+                frequency: { type: SchemaType.STRING, format: 'enum', enum: ['daily', 'weekdays', 'weekly', 'monthly'] },
                 time: { type: SchemaType.STRING, description: 'Horário no formato HH:MM' },
                 duration: { type: SchemaType.NUMBER, description: 'Duração em minutos' },
               },

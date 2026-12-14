@@ -62,7 +62,7 @@ export interface EventPayload {
 
 export interface RoutinePayload {
   title: string;
-  frequency: 'daily' | 'weekly' | 'monthly';
+  frequency: 'daily' | 'weekdays' | 'weekly' | 'monthly';
   time: string;
   duration?: number;
 }
@@ -169,7 +169,7 @@ export interface UpdateTaskDTO {
   date?: string;
 }
 
-export type RoutineFrequency = 'daily' | 'weekly' | 'monthly';
+export type RoutineFrequency = 'daily' | 'weekdays' | 'weekly' | 'monthly';
 
 export interface Routine {
   id: string;

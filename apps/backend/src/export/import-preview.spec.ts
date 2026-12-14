@@ -106,3 +106,9 @@ test('previews CSV structure and order without accessing Prisma', () => {
   assert.match(importer.previewFile(invalidOrder, 'dados.csv', '').errors[0], /ordem/);
   assert.throws(() => importer.previewFile(valid, 'dados.txt', ''), /Use .json ou .csv/);
 });
+
+
+test('JSON import preserves weekday recurrence', () => {
+  const routines = [{ id: 'weekday', title: 'Trabalho', time: '08:00', frequency: 'weekdays' }];
+  assert.deepEqual(planJsonImport(json({ routines })).data.routines, routines);
+});

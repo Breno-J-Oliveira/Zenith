@@ -209,3 +209,25 @@ test('pular conserva o ID no banco, não reaparece ao gerar e protege concluída
   assert.equal(generated.length, 6);
   assert.equal(generated.find(task => task.id === completed.id)?.status, 'COMPLETED');
 });
+
+
+test('weekdays follows civil dates and excludes both weekend days', () => {
+  const routine = { frequency: 'weekdays', createdAt: new Date('2026-12-13T02:00:00Z') };
+  for (const day of ['2026-12-14', '2026-12-15', '2026-12-16', '2026-12-17', '2026-12-18']) {
+    assert.equal(occursOn(routine, day), true, day);
+  }
+  for (const day of ['2026-12-12', '2026-12-13', '2026-12-19', '2026-12-20']) {
+    assert.equal(occursOn(routine, day), false, day);
+  }
+});
+
+test('weekday generation persists frequency and remains idempotent', async () => {
+  const routine = await service.create(userId, { title: 'Semana de trabalho', frequency: 'weekdays', time: '09:00', duration: 30 });
+  assert.equal((await service.findOne(userId, routine.id)).frequency, 'weekdays');
+  await service.generateTasks(userId, routine.id, 14);
+  const first = await prisma.task.findMany({ where: { routineId: routine.id } });
+  assert.equal(first.length, 10);
+  assert.ok(first.every(task => occursOn({ frequency: 'weekdays', createdAt: new Date() }, task.date!)));
+  await service.generateTasks(userId, routine.id, 14);
+  assert.equal(await prisma.task.count({ where: { routineId: routine.id } }), 10);
+});
