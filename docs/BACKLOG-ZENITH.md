@@ -1,19 +1,43 @@
 # Backlog do Zenith
 
-**Data de referência** 20/11/2026
-**Base** Checkout local de `83d6fcf` com alterações preexistentes. Consulte o [plano de produto e suas evidências](PLANO-DE-PRODUTO-ZENITH.md).
+**Planejamento inicial** 20/11/2026
+**Estado técnico** Atualizado em 13/12/2026 na branch `fix/auditoria-a061180`. Consulte o [plano de produto](PLANO-DE-PRODUTO-ZENITH.md).
 
 **M1** estabilizar · **M2** uso pessoal · **M3** teste externo · **M4** lançamento · **Depois** reavaliar após evidência.
 **Melhoria** altera capacidade presente no código ou no processo atual. **Nova** introduz uma capacidade adicional. Problemas formulados como hipótese ou risco precisam ser verificados na fase indicada.
 **Impacto** Alto = viabiliza jornada ou protege usuário/dados. Médio = reduz esforço ou falhas frequentes. Baixo = ganho incremental condicionado ao uso.
 **Esforço** P = mudança localizada. M = mais de uma camada ou integração/testes relevantes. G = trabalho em várias camadas ou dependência externa relevante. São estimativas iniciais, a revisar antes da implementação.
 
-## Evidências para as primeiras decisões
+## Estado por ID
 
-- Z-001, Z-022 e Z-023. A jornada começa em [middleware](../apps/web/middleware.ts) e passa pelo [Compose do NexusAuth](../apps/auth-service/docker-compose.yml). A API principal responder em `/health` comprova a disponibilidade do processo. Use `/auth/health` e login com conta fictícia para validar a dependência.
-- Z-002, Z-038 e Z-039. O [ChatService](../apps/backend/src/chat/chat.service.ts) recebe identidade de conta. O [AIService](../apps/backend/src/ai/ai.service.ts) contém fluxos com `MOCK_USER_ID`. O [AgentService](../apps/backend/src/chat/agent.service.ts) é o ponto de execução e retentativa das ferramentas. O teste deverá cobrir frontend, API e escrita indireta.
-- Z-003 a Z-006. Use [Task e seu schema](../apps/backend/prisma/schema.prisma), o [serviço de tarefas](../apps/backend/src/tasks/tasks.service.ts) e o [painel Hoje](../apps/web/app/hoje/page.tsx) como pontos de entrada. O painel deriva a data do ISO em UTC. Caixa de Entrada e triagem são propostas para o piloto.
-- Z-010 e Z-011. A [geração de rotinas](../apps/backend/src/routines/routines.service.ts) e o [reagendamento](../apps/backend/src/scheduler/scheduler.service.ts) concentram as regras do domínio. Duplicação e falhas parciais devem ser testadas com fixtures concorrentes antes de alterar a agenda de uso real.
+Registro de 13/12/2026. **Concluído** significa que o escopo descrito tem evidência técnica. **Parcial** significa que parte foi entregue ou que falta aceite. **Aberto** identifica trabalho ainda por fazer no recorte auditado. A lista abaixo atualiza os itens com evidência ou dependência direta das entregas. Os demais continuam como propostas do inventário, sujeitos a validação.
+
+| ID | Estado | Evidência ou pendência |
+| --- | --- | --- |
+| Z-001, Z-002 | Concluído no ambiente local | Roteiro isolado, duas contas, saúde, login e isolamento de compromissos, conversas e briefing. [M1](M1-AMBIENTE-LOCAL.md) |
+| Z-003, Z-004, Z-005 | Concluído | Captura persistente, retry sem duplicação, triagem e conclusão/reabertura após recarga verificadas. [M2](M2-PILOTO.md) |
+| Z-006 | Parcial | Data civil usa `America/Sao_Paulo` em Hoje e nas regras exercitadas de recorrência. Preferência de fuso por conta segue aberta. [Data civil](../packages/shared/src/civil-date.ts) · [Auditoria](AUDITORIA-A061180-EXECUCAO.md) |
+| Z-007 | Concluído | A jornada autenticada integra o workflow raiz e foi ampliada para captura, planejamento e reabertura por teclado na entrega 6 (`ea32d4e`). [CI](../.github/workflows/verify.yml) · [Auditoria](AUDITORIA-A061180-EXECUCAO.md) |
+| Z-008, Z-009 | Parcial | Há evidência de viewport móvel e fluxo por teclado nas entregas 5–6. Celular real, teclado virtual e leitor de tela continuam pendentes. [Auditoria](AUDITORIA-A061180-EXECUCAO.md) |
+| Z-010 | Concluído | Identidade por ocorrência e geração automática concorrente sem duplicação. Entrega 2 (`39def97`). [Auditoria](AUDITORIA-A061180-EXECUCAO.md) |
+| Z-011 | Parcial | Agenda permite ajustar horários. A prévia e a confirmação transacional de deslocamentos automáticos ainda estão na fila. [Calendário](../apps/backend/src/calendar/calendar.service.ts) |
+| Z-012, Z-072 | Parcial | Revisão semanal e próximos dias usam datas planejadas e estado atual. A evolução do histórico de adiamentos ainda precisa de evidência de uso. [Relatório](../apps/web/app/relatorio/page.tsx) · [M2](M2-PILOTO.md) |
+| Z-013 | Parcial | Roteiro e métrica de piloto documentados. A conclusão da coleta e a decisão sobre M3 exigem evidência do uso diário. [M2](M2-PILOTO.md) |
+| Z-014, Z-015, Z-089, Z-090 | Parcial | Workflow e ensaios de recuperação em fixture são registrados no M3. Aceite de atualização, staging e rollback no ambiente escolhido ainda depende da entrega 13, com autorização. [M3](M3-BETA.md) |
+| Z-016 | Concluído | README revisto com estado de plataformas, stack atual, setup M1 e roadmap. [README](../README.md) |
+| Z-018, Z-022 | Concluído no ambiente local | Build web e lint executados com evidência. A API separa liveness, prontidão e diagnóstico de NexusAuth. [Auditoria](AUDITORIA-A061180-EXECUCAO.md) · [M1](M1-AMBIENTE-LOCAL.md) |
+| Z-027, Z-028 | Concluído no escopo da entrega 4 | Validação em tarefas, rotinas, metas e compromissos, com regressões e fixture SQLite (`0bfee8c`). [Auditoria](AUDITORIA-A061180-EXECUCAO.md) |
+| Z-029 | Concluído em fixture | Relação com usuário, cascade e migração com bloqueio de órfãs verificados em cópia. Dados de ambiente real exigem inventário e decisão do responsável antes da migração. [Auditoria](AUDITORIA-A061180-EXECUCAO.md) |
+| Z-030, Z-031 | Concluído no escopo da entrega 7 | Importação JSON atômica, prévias com vínculos omitidos e rollback validado em SQLite (`4aca59b`). [Auditoria](AUDITORIA-A061180-EXECUCAO.md) |
+| Z-032 | Concluído | Proteção CSV e identificação do formato preservam números e valores legados. Entrega 8 (`f8665c8`). [Auditoria](AUDITORIA-A061180-EXECUCAO.md) |
+| Z-033, Z-088 | Concluído no escopo da entrega 10 | Assinaturas, cotas, cabeçalhos, 429 e isolamento verificados em testes HTTP e jornada Chromium. Implantação ainda depende dos gates de operação. [Auditoria](AUDITORIA-A061180-EXECUCAO.md) |
+| Z-038, Z-039, Z-041, Z-042 | Concluído em fixture | E11 (`e9d877c`) exige confirmação, impede efeitos em retries, valida dez ferramentas e preserva idempotência. SQLite, provedor simulado e jornada de confirmação/rejeição por teclado passaram. Gemini real permanece pendente de validação autorizada. [Auditoria](AUDITORIA-A061180-EXECUCAO.md) |
+| Z-048 | Concluído | Atrasadas em Hoje com ações verificadas em navegador. Entrega 1 (`110c3c4`). [Auditoria](AUDITORIA-A061180-EXECUCAO.md) |
+| Z-052 | Concluído | Formulário de data e hora acionável por teclado e verificado em viewport móvel. Entrega 5 (`09c2368`). [Auditoria](AUDITORIA-A061180-EXECUCAO.md) |
+| Z-055 | Concluído | E9 (`970364a`) preserva passadas e concluídas ao excluir. Pular, recarregar, regerar e excluir pela interface passaram na jornada completa. [Auditoria](AUDITORIA-A061180-EXECUCAO.md) |
+| Z-056 | Parcial | Frequências diária, semanal e mensal e virada de data cobertas na entrega 3 (`9dd954d`). Dias úteis e seleção de dias permanecem no backlog. [Auditoria](AUDITORIA-A061180-EXECUCAO.md) |
+| Z-073 | Concluído no escopo da entrega 3 | Lembretes seguem frequência da rotina e deduplicam reprocessamento concorrente (`9dd954d`). [Auditoria](AUDITORIA-A061180-EXECUCAO.md) |
+| Z-093 | Aberto | E10 preparou o gancho de remoção de arquivos. Exclusão de conta, dados relacionados e política de recuperação ainda dependem do fluxo completo. [UploadsService](../apps/backend/src/uploads/uploads.service.ts) |
 
 ## As 15 prioridades em ordem
 
@@ -193,4 +217,4 @@ As dependências apontam para a principal condição de entrega. Segurança, dad
 
 ## Regra de execução
 
-Iniciar com Z-001 e Z-002. A primeira fatia de produto percorre **Z-003 → Z-004 → Z-005**, com Z-006 resolvendo a data local. Z-007, Z-008 e Z-009 conferem robustez, celular e acessibilidade na própria jornada antes de ampliar o escopo. As propostas estarão prontas para entrar em desenvolvimento quando tiverem aceite verificável e ambiente de teste.
+A primeira fatia percorre **Z-003 → Z-004 → Z-005** e foi verificada em fixture. Antes de ampliar o escopo, fechar as verificações restantes da auditoria e medir o valor da jornada no piloto. Preparar cada proposta seguinte com aceite verificável e ambiente isolado.

@@ -17,6 +17,7 @@ model User {
   createdAt    DateTime @default(now())
 
   goals        Goal[]
+  tasks        Task[]
   routines     Routine[]
   appointments Appointment[]
   aiLogs       AILog[]
@@ -74,6 +75,7 @@ model Task {
   duration    Int?     // duração em minutos para tasks de rotina
   createdAt   DateTime @default(now())
 
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   goal        Goal?    @relation(fields: [goalId], references: [id], onDelete: Cascade)
 
   @@index([userId])
