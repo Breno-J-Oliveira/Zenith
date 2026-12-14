@@ -16,6 +16,14 @@ describe('2FA E2E', () => {
   let refreshToken: string;
   let twoFactorSecret: string;
 
+  beforeEach(() => {
+    jest.spyOn(Date, 'now').mockReturnValue(Date.now());
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
   beforeAll(async () => {
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
@@ -115,6 +123,26 @@ describe('2FA E2E', () => {
       expect(res.body).toHaveProperty('accessToken');
       expect(res.body).toHaveProperty('refreshToken');
       accessToken = res.body.accessToken;
+    });
+
+    it('should reject an expired TOTP while its challenge is still valid', async () => {
+      const now = Date.now();
+      const loginRes = await request(app.getHttpServer())
+        .post('/auth/login')
+        .set('User-Agent', 'Jest/1.0')
+        .send({ email: testEmail, password: testPassword })
+        .expect(200);
+
+      jest.mocked(Date.now).mockReturnValue(now - 60_000);
+      const expiredCode = authenticator.generate(twoFactorSecret);
+      jest.mocked(Date.now).mockReturnValue(now);
+
+      const response = await request(app.getHttpServer())
+        .post('/2fa/challenge')
+        .send({ challengeToken: loginRes.body.challengeToken, code: expiredCode })
+        .expect(401);
+
+      expect(response.body.code).toBe('INVALID_2FA_CODE');
     });
   });
 

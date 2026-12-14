@@ -17,7 +17,7 @@ O banco do piloto ficou fora da execução. A publicação aguarda autorização
 | 9 — Exclusão e pular ocorrência | 970364a | Concluída | 67 regressões, lint/build e jornada completa de exclusão |
 | 10 — Uploads e limites | 914434e | Concluída no escopo local | 74 regressões, HTTP 429, cotas, assinaturas e acesso por conta |
 | 11 — Proposta e confirmação da IA | e9d877c | Concluída em fixture | Dez ferramentas, transações, replay, rejeição, rollback e Chromium |
-| 12 — Schema e documentação | a757c4f e 9fdde9b, com correção posterior das dependências | Concluída no recorte de produção | Migração e documentação verificadas, 13 alertas de produção eliminados |
+| 12 — Schema e documentação | a757c4f e correções posteriores registradas no histórico | Concluída em fixture | Migração verificada e auditorias completas zeradas |
 | 13 — Operação e beta | 39bc95b | Preparação concluída | Ensaio descartável anterior → candidato → rollback aprovado |
 
 ## Correção posterior das dependências de produção
@@ -42,11 +42,31 @@ atualizados, incluindo e-mail, recuperação, sessão, propostas da IA, arquivos
 importação/exportação e isolamento. O comando normal de testes do NexusAuth
 também identificou corretamente as quatro suítes na configuração CommonJS.
 
-A varredura completa também identificou 42 alertas nas ferramentas de
-desenvolvimento, incluindo dois críticos. A modernização dessas ferramentas
-permanece pendente e está descrita no relatório de dependências.
+A varredura completa identificou 42 alertas adicionais nas ferramentas de
+desenvolvimento. Esses alertas foram corrigidos na etapa seguinte.
 
-## Verificações finais executadas
+## Ferramentas de desenvolvimento em 14/12/2026
+
+Os dois críticos foram corrigidos primeiro no commit `2d2be6f`.
+A modernização de Jest, TypeScript ESLint, Turbo e suas transitivas eliminou
+os demais alertas. As auditorias completas da raiz e do NexusAuth retornaram
+zero, incluindo dependências de desenvolvimento. A árvore instalada ficou
+sem conflitos e o lockfile passou na validação do npm.
+
+Passaram o lint integrado dos quatro pacotes, os três builds, 80 testes do
+backend, 32 testes da autenticação com cobertura, cópia de assets comuns e
+ocultos, watch com recompilação e a imagem Docker. A jornada completa passou
+em 92,8 s. O lint registra cinco avisos no backend e 28 na web.
+
+A cobertura da autenticação foi de 55,55% das instruções instrumentadas.
+O caso de TOTP expirado foi acrescentado à suíte com relógio controlado.
+As decisões de compatibilidade e os comandos estão no
+[relatório de dependências](AUDITORIA-DEPENDENCIAS.md).
+
+As verificações desta etapa usaram dados fictícios e serviços isolados.
+Todos os commits permanecem locais e os dados do piloto foram preservados.
+
+## Verificações da implementação original
 
 - A compilação TypeScript do backend passou, seguida de 80 testes com zero falhas. A correção posterior da data civil de gastos passou na recompilação e nos seis testes direcionados de chat/IA.
 - O comando de compilação foi `node ../../node_modules/typescript/bin/tsc -p tsconfig.json --incremental false --outDir dist/zenith-final-audit`, em `apps/backend`. Os specs emitidos foram executados por `node --test --test-concurrency=1`.
@@ -69,7 +89,7 @@ O provedor Gemini real, celular físico e leitor de tela permanecem fora das ver
 
 **Entrega 11.** Os arquivos de chat, IA, serviços de domínio e os componentes `ProposalCard`, `ChatPanel` e `QuickInput` usam propostas com dono, validade e resultado persistido. As dez escritas passam pelo mesmo contexto transacional. A confirmação concorrente retorna o resultado já registrado. O modelo não grava os efeitos diretamente e a resposta usa operações registradas. O histórico enviado foi limitado e os prompts deixaram de ser gravados em AILog. Logs antigos continuam sujeitos à política de retenção do produto.
 
-**Entrega 12.** Schema, migração de dono de tarefa, PrismaService, README, plano e backlog atualizados. O helper sem consumidores foi removido e o seed de desenvolvimento é ignorado em produção e na fixture de teste. Três testes de bootstrap passaram. As transitivas qs e baseline-browser-mapping foram atualizadas em commit separado. O audit passou de oito altas/seis moderadas para oito altas/cinco moderadas, mantendo código de saída diferente de zero. A análise de caminhos e as atualizações restantes estão em [Dependências](AUDITORIA-DEPENDENCIAS.md).
+**Entrega 12.** Schema, migração de dono de tarefa, PrismaService, README, plano e backlog atualizados. O helper sem consumidores foi removido e o seed de desenvolvimento é ignorado em produção e na fixture de teste. Três testes de bootstrap passaram. A atualização inicial das transitivas reduziu um alerta. As correções posteriores zeraram as duas auditorias completas, incluindo desenvolvimento. O histórico e as verificações estão em [Dependências](AUDITORIA-DEPENDENCIAS.md).
 
 **Entrega 13.** [Roteiro de operação](AUDITORIA-OPERACAO-BETA.md) e `scripts/rehearse-release.cjs` preparados. A troca real de processos, staging e deploy exigem autorização e validação no ambiente escolhido.
 

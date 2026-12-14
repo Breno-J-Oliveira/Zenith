@@ -609,7 +609,11 @@ export class AgentService {
           isPreset: db.isPreset,
           properties: db.properties.map((p: any) => {
             let opts: any = null;
-            try { opts = p.options ? JSON.parse(p.options) : null; } catch {}
+            try {
+              opts = p.options ? JSON.parse(p.options) : null;
+            } catch {
+              opts = null;
+            }
             return {
               id: p.id,
               name: p.name,
@@ -635,7 +639,11 @@ export class AgentService {
         // Decodifica os values JSON de cada linha
         const decodedRows = db.rows.slice(0, limit).map((r: any) => {
           let values: any = {};
-          try { values = JSON.parse(r.values); } catch {}
+          try {
+            values = JSON.parse(r.values);
+          } catch {
+            values = {};
+          }
           // Converte { propertyId: value } → { propertyName: value } para legibilidade
           const named: Record<string, any> = {};
           for (const prop of db.properties) {
@@ -672,7 +680,7 @@ export class AgentService {
         const aggCol = args.aggregateColumn ? colByName[args.aggregateColumn] : null;
 
         // Filtra linhas
-        let rows = db.rows;
+        const rows = db.rows;
         const filtered: any[] = [];
         for (const r of rows) {
           let values: any = {};

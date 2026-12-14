@@ -58,7 +58,7 @@
     "@types/express": "^4.17.21",
     "@types/express-session": "^1.19.0",
     "@types/geoip-lite": "^1.4.4",
-    "@types/jest": "^29.5.12",
+    "@types/jest": "30.0.0",
     "@types/jsonwebtoken": "^9.0.6",
     "@types/node": "^20.14.0",
     "@types/nodemailer": "8.0.2",
@@ -67,10 +67,10 @@
     "@types/passport-google-oauth20": "^2.0.16",
     "@types/qrcode": "^1.5.5",
     "@types/supertest": "^6.0.2",
-    "jest": "^29.7.0",
+    "jest": "30.5.2",
     "prisma": "^5.18.0",
     "supertest": "^7.0.0",
-    "ts-jest": "^29.2.0",
+    "ts-jest": "29.4.15",
     "ts-loader": "^9.5.1",
     "ts-node": "^10.9.2",
     "tsconfig-paths": "^4.2.0",
@@ -88,6 +88,27 @@
     },
     "rxjs": "7.8.2",
     "cross-spawn@^7.0.0": "7.1.1",
-    "handlebars": "4.7.10"
+    "handlebars": "4.7.10",
+    "@nestjs/cli": {
+      "glob": "15.0.3"
+    },
+    "@jest/reporters": {
+      "glob": "15.0.3"
+    },
+    "jest-config": {
+      "glob": "15.0.3"
+    },
+    "jest-runtime": {
+      "glob": "15.0.3"
+    },
+    "test-exclude": {
+      "glob": "15.0.3",
+      "minimatch": "11.0.13"
+    },
+    "minimatch@>=9 <11.0.10": "11.0.13",
+    "glob@^13.0.0": "15.0.3",
+    "js-yaml@^3.0.0": "3.15.2",
+    "brace-expansion@^1.0.0": "1.1.22",
+    "minimatch@^11.0.0": "11.0.13"
   }
 }
