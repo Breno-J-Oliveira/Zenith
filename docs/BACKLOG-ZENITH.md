@@ -23,7 +23,7 @@ Registro de 13/12/2026. **Concluído** significa que o escopo descrito tem evid�
 | Z-011 | Parcial | Agenda permite ajustar horários. A prévia e a confirmação transacional de deslocamentos automáticos ainda estão na fila. [Calendário](../apps/backend/src/calendar/calendar.service.ts) |
 | Z-012, Z-072 | Parcial | Revisão semanal e próximos dias usam datas planejadas e estado atual. A evolução do histórico de adiamentos ainda precisa de evidência de uso. [Relatório](../apps/web/app/relatorio/page.tsx) · [M2](M2-PILOTO.md) |
 | Z-013 | Parcial | Roteiro e métrica de piloto documentados. A conclusão da coleta e a decisão sobre M3 exigem evidência do uso diário. [M2](M2-PILOTO.md) |
-| Z-014, Z-015, Z-089, Z-090 | Parcial | Workflow e ensaios de recuperação em fixture são registrados no M3. Aceite de atualização, staging e rollback no ambiente escolhido ainda depende da entrega 13, com autorização. [M3](M3-BETA.md) |
+| Z-014, Z-015, Z-089, Z-090 | Parcial | Ensaio SQLite/uploads anterior → candidato → rollback executado com oito migrações e contagens preservadas. Troca dos serviços e validação de staging permanecem condicionadas ao ambiente e à autorização. [Operação](AUDITORIA-OPERACAO-BETA.md) |
 | Z-016 | Concluído | README revisto com estado de plataformas, stack atual, setup M1 e roadmap. [README](../README.md) |
 | Z-018, Z-022 | Concluído no ambiente local | Build web e lint executados com evidência. A API separa liveness, prontidão e diagnóstico de NexusAuth. [Auditoria](AUDITORIA-A061180-EXECUCAO.md) · [M1](M1-AMBIENTE-LOCAL.md) |
 | Z-027, Z-028 | Concluído no escopo da entrega 4 | Validação em tarefas, rotinas, metas e compromissos, com regressões e fixture SQLite (`0bfee8c`). [Auditoria](AUDITORIA-A061180-EXECUCAO.md) |
