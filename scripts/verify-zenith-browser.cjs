@@ -8,7 +8,7 @@ const web = 'http://localhost:3101';
 const auth = 'http://localhost:3100';
 const api = 'http://localhost:3102';
 
-async function request(url, { body, token, expected = 200 } = {}) {
+async function request(url, { body, token, expected = 200 } = {}, retryLogin = true) {
   const response = await fetch(url, {
     method: body ? 'POST' : 'GET',
     headers: {
@@ -18,6 +18,14 @@ async function request(url, { body, token, expected = 200 } = {}) {
     body: body && JSON.stringify(body),
     signal: AbortSignal.timeout(15_000),
   });
+  // A jornada completa pode atingir a janela de cinco logins por IP do NexusAuth.
+  // O filtro da API omite o TTL. Espere uma janela inteira e tente uma única vez.
+  if (retryLogin && url === auth + '/auth/login' && response.status === 429 && expected !== 429) {
+    const limit = await response.json();
+    assert.equal(limit.code, 'RATE_LIMITED');
+    await new Promise(resolve => setTimeout(resolve, 61_000));
+    return request(url, { body, token, expected }, false);
+  }
   assert.equal(response.status, expected, `${new URL(url).pathname} retornou HTTP ${response.status}`);
   return response.json();
 }
