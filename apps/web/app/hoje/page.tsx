@@ -2,8 +2,10 @@
 
 import { Suspense, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { getCivilDate, getCivilTime, ZENITH_TIME_ZONE } from '../../../../packages/shared/src/civil-date';
+import { addCivilDays, getCivilDate, getCivilTime, ZENITH_TIME_ZONE } from '../../../../packages/shared/src/civil-date';
 import type { Task } from '../../../../packages/shared/src/types';
+import { TaskHistory } from './TaskHistory';
+import { DayPlanner } from './DayPlanner';
 import { ShellLayout } from '../../components/layout/ShellLayout';
 import { EventBadge } from '../../components/calendar/EventBadge';
 import { apiGet, apiPatch, apiPost } from '@/lib/api';
@@ -13,6 +15,7 @@ interface CalendarEvent {
   id: string;
   title: string;
   start: string;
+  end?: string;
   type: 'task' | 'appointment' | 'routine';
   sourceId: string;
   done?: boolean;
@@ -113,7 +116,7 @@ function HojePageContent() {
       setRoutineGenerationFailed(!generated);
       try {
         const data = await apiGet<CalendarEvent[]>('/calendar', {
-          params: { from: today, to: today },
+          params: { from: addCivilDays(today, -1), to: today },
           signal: controller.signal,
         });
         if (!controller.signal.aborted) setEvents(data);
@@ -314,6 +317,7 @@ function HojePageContent() {
             </button>
           )}
         </div>
+        {item.personal && <TaskHistory taskId={item.personal.id} title={item.personal.title} />}
         {error && <p role="alert" className="mt-2 text-sm text-[var(--color-danger)]">{error.message}</p>}
       </li>
     );
@@ -366,6 +370,7 @@ function HojePageContent() {
                     busy={pendingIds.includes(task.id)}
                     onPlan={(item, date) => void changeTask(item, { date })}
                   />
+                  <TaskHistory taskId={task.id} title={task.title} />
                   {actionErrors[task.id] && <p role="alert" className="text-sm text-[var(--color-danger)]">{actionErrors[task.id]?.message}</p>}
                 </li>
               ))}
@@ -412,6 +417,7 @@ function HojePageContent() {
                         Devolver à caixa
                       </button>
                     </div>
+                    <TaskHistory taskId={task.id} title={task.title} />
                     {error && (
                       <div className="flex flex-wrap items-center gap-2">
                         <p role="alert" className="text-sm text-[var(--color-danger)]">{error.message}</p>
@@ -434,6 +440,8 @@ function HojePageContent() {
             </ul>
           </section>
         )}
+
+        <DayPlanner key={today} date={today} items={items} schedule={events} incomplete={loading || calendarError || tasksError} />
 
         <section aria-labelledby="today-agenda-heading" className="space-y-3">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -510,6 +518,7 @@ function HojePageContent() {
                     busy={pendingIds.includes(task.id)}
                     onPlan={(item, date) => void changeTask(item, { date })}
                   />
+                  <TaskHistory taskId={task.id} title={task.title} />
                   {actionErrors[task.id] && <p role="alert" className="text-sm text-[var(--color-danger)]">{actionErrors[task.id]?.message}</p>}
                 </li>
               ))}

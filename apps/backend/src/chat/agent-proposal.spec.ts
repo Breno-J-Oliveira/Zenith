@@ -44,6 +44,7 @@ before(async () => {
   for (const directory of [
     '20260709181125_init', '20260709182748_add_pages_blocks', '20260711005624_add_fase8_database_flexivel',
     '20260711091030_add_chat_and_notifications', '20261213000000_add_agent_proposals',
+    '20261214150000_task_activity',
   ]) {
     const migration = await readFile(join(process.cwd(), 'prisma/migrations', directory, 'migration.sql'), 'utf8');
     for (const sql of migration.split(';').map(statement => statement.trim()).filter(Boolean)) {

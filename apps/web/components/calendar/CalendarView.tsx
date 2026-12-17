@@ -8,7 +8,7 @@ import interactionPlugin from '@fullcalendar/interaction';
 import ptBr from '@fullcalendar/core/locales/pt-br';
 import type { EventDropArg } from '@fullcalendar/core';
 import { addCivilDays, getCivilDate, getCivilTime, ZENITH_TIME_ZONE } from '../../../../packages/shared/src/civil-date';
-import { loadCalendarEvents, moveCalendarEvent, type CalendarEvent } from './events';
+import { loadCalendarEvents, type CalendarEvent } from './events';
 
 const eventColors: Record<CalendarEvent['type'], string> = {
   task: 'var(--color-primary)', routine: 'var(--color-text-muted)', appointment: '#7254b8',
@@ -19,7 +19,7 @@ function getCalendarNow() {
   return `${getCivilDate(instant)}T${getCivilTime(instant)}:00`;
 }
 
-export function CalendarView({ date, revision, onSelectDate, onEditEvent, onMessage }: {
+export function CalendarView({ date, revision, onSelectDate, onEditEvent }: {
   date: string;
   revision: number;
   onEditEvent: (event: CalendarEvent, trigger: HTMLElement) => void;
@@ -30,7 +30,7 @@ export function CalendarView({ date, revision, onSelectDate, onEditEvent, onMess
   const [events, setEvents] = useState<CalendarEvent[]>([]);
   const [attempt, setAttempt] = useState(0);
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>('loading');
-  const [saving, setSaving] = useState(false);
+  const saving = false;
 
   useEffect(() => {
     if (!range) return;
@@ -48,19 +48,13 @@ export function CalendarView({ date, revision, onSelectDate, onEditEvent, onMess
 
   const eventsById = new Map(events.map(event => [event.id, event]));
 
-  async function move({ event, revert }: EventDropArg) {
+  function move({ event, revert }: EventDropArg) {
     const source = eventsById.get(event.id);
-    if (saving || !source || source.type === 'appointment') { revert(); return; }
-    setSaving(true);
-    try {
-      onMessage(await moveCalendarEvent(source, event.startStr, event.endStr || undefined));
-      setAttempt(previous => previous + 1);
-    } catch {
-      revert();
-      onMessage('Não foi possível mover o item. Confira se a data foi salva antes de tentar novamente.');
-    } finally {
-      setSaving(false);
-    }
+    const proposedStart = event.startStr;
+    revert();
+    if (saving || !source || source.type === 'appointment') return;
+    const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : document.body;
+    onEditEvent({ ...source, start: proposedStart }, trigger);
   }
 
   return (

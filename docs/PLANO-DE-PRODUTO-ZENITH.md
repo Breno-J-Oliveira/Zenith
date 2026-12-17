@@ -134,3 +134,27 @@ A ordem prioriza reduzir repetição manual e fechar o ciclo capturar → planej
 **Verificação técnica desta fatia:** compilação TypeScript do backend e checagem `tsc --noEmit --incremental false` da web concluídas sem erros. A suíte compilada do backend passou com 83 testes, zero falhas, incluindo persistência de `weekdays`, dez ocorrências em 14 dias sem duplicação e aceitação no JSON. Os testes usam bases descartáveis. A nova opção visual ainda precisa de verificação no navegador; o piloto não foi atualizado. O provedor Gemini real não foi chamado.
 
 Lint direcionado dos arquivos backend e da tela de Rotinas concluído com zero erros; a tela mantém dois avisos em efeitos React de carregamento/abertura do formulário, em trechos não alterados nesta fatia. `git diff --check` também passou.
+
+
+## Entrega seguinte — prioridades, revisão e prévia de agenda
+
+A autorização de 14/12/2026 permite publicar novamente os commits no GitHub. A preservação do piloto continua obrigatória. A branch de auditoria incorpora o merge já existente na main, sem reescrever o histórico remoto.
+
+**Planejamento do dia (Z-049/Z-051):** até três tarefas ou ocorrências como prioridades, disponibilidade em minutos, persistência por conta/data e revisão para impedir sobrescrita silenciosa entre abas. Blocos sobrepostos contam uma vez; atravessar meia-noite contabiliza somente a parte dentro do dia. O cálculo inclui rotinas e compromissos pendentes; tarefas sem estimativas não são tratadas como duração zero conhecida. Planos entram na exportação/importação JSON e prioridades inválidas por reagendamento/exclusão são filtradas no snapshot de exportação.
+
+**Revisão semanal (Z-012/Z-072):** concluir/reabrir com estado explícito para retry seguro, replanejar para Hoje/Amanhã e devolver somente tarefas pessoais à caixa. A interface preserva erro, repetição, anúncio e foco quando uma linha sai do período.
+
+**Agenda (Z-011):** visualizar uma proposta não grava. Confirmar revalida o snapshot e aplica todos os deslocamentos em transação; mudanças concorrentes exigem nova prévia. Conflitos com compromissos, ocorrências fixas/concluídas ou falta de espaço são recusados, incluindo rotinas da noite anterior. A heurística é local, antes/depois do conflito; não é otimização global. Esta entrega não modifica o scheduler de criação de compromissos.
+
+**Verificação do lote:** 93 testes backend e 32 de autenticação passaram, assim como build dos três aplicativos e lint do monorepo sem erros. O lint geral ainda apresenta avisos anteriores; o componente novo DayPlanner passou no lint direcionado sem avisos após remover atualização síncrona no efeito. Auditorias npm da raiz e NexusAuth retornaram zero vulnerabilidades. Nove migrações aplicadas em base SQLite fictícia nova. A jornada de navegador deste lote será registrada após execução; uso em celular físico e validação do piloto seguem pendentes.
+
+
+## Retomada de 17/12/2026 — histórico pessoal e verificação
+
+O painel de histórico está integrado nas tarefas pessoais de Hoje, Caixa de Entrada, atrasadas e próximos dias. Mudança de data, conclusão e reabertura passam pela escrita pessoal transacional, também na revisão semanal. Eventos são criados somente quando o estado muda; nenhum evento retroativo é fabricado. A consulta é restrita ao proprietário e limitada aos 50 eventos mais recentes. O histórico exportado permanece consultável no JSON, mas não é restaurado como se fosse atividade observada. O resumo da importação informa essa omissão.
+
+Outros caminhos de alteração ainda precisam ser instrumentados antes de anunciar histórico global. A exclusão de conta permanece um fluxo próprio: remover dados do Zenith e encerrar a identidade compartilhada NexusAuth são decisões de escopo distintas.
+
+A cópia isolada e os dados do piloto foram preservados. A base fictícia recebeu a décima migração. Um snapshot SQLite com registros fictícios foi restaurado com as mesmas contagens em User, Task, Page, DayPlan e TaskActivity, com `integrity_check=ok` e sem erros de FK. O ensaio de CI foi ampliado para conferir as duas tabelas novas.
+
+Build web, compilação backend, lint direcionado, 32 testes de autenticação e auditorias npm foram executados nesta retomada. A primeira regressão backend teve 98/100 aprovados; a fixture de propostas foi atualizada para a migração nova e os quatro testes dessa área passaram na repetição. A regressão final passou nos 100 testes do backend e na jornada Chromium em tela móvel simulada, incluindo planejamento, revisão, histórico, recorrência e confirmação de agenda com dados fictícios.

@@ -12,6 +12,8 @@ export interface JsonImportMilestone extends JsonRecord {
 }
 
 type Scalar = {
+  capacity: number;
+  priorities: string[];
   string: string;
   nullableString: string | null;
   nullableIdentifier: string | null;
@@ -30,6 +32,7 @@ type Scalar = {
 type ImportField = keyof Scalar;
 
 const requiredFields = {
+  dayPlans: ['date'],
   goals: ['title'],
   tasks: ['title'],
   routines: ['title', 'time'],
@@ -40,6 +43,7 @@ const requiredFields = {
 type ImportKey = keyof typeof requiredFields;
 
 const optionalFields = {
+  dayPlans: { capacityMinutes: 'capacity', priorities: 'priorities' },
   goals: {
     description: 'nullableString', category: 'string', priority: 'string', status: 'goalStatus',
     deadline: 'nullableDate', milestones: 'milestones',
@@ -58,7 +62,7 @@ const optionalFields = {
 } as const satisfies Record<ImportKey, Record<string, ImportField>>;
 
 const importKeys = Object.keys(requiredFields) as ImportKey[];
-const omittedCollections = new Set(['databases', 'notifications', 'chatThreads', 'chatMessages']);
+const omittedCollections = new Set(['taskActivities', 'databases', 'notifications', 'chatThreads', 'chatMessages']);
 
 type ImportRecord<Key extends ImportKey> = JsonRecord & { id: string } &
   Record<(typeof requiredFields)[Key][number], string> & {
@@ -106,6 +110,8 @@ function isMilestone(value: unknown): value is JsonImportMilestone {
 }
 
 const fieldChecks: Record<ImportField, (value: unknown) => boolean> = {
+  capacity: value => Number.isInteger(value) && Number(value) >= 0 && Number(value) <= 1440,
+  priorities: value => Array.isArray(value) && value.length <= 3 && value.every(isIdentifier) && new Set(value).size === value.length,
   string: value => typeof value === 'string',
   nullableString: value => value === null || typeof value === 'string',
   nullableIdentifier: value => value === null || isIdentifier(value),
@@ -185,6 +191,7 @@ export function planJsonImport(buffer: Buffer): JsonImportPlan {
       if (!Object.entries(optionalFields[key]).every(([field, type]) => entry[field] === undefined || fieldChecks[type](entry[field]))) return false;
       if (key === 'appointments' &&
           (!isCivilDate(entry.date) || !isTime(entry.startTime) || !isTime(entry.endTime) || entry.endTime <= entry.startTime)) return false;
+      if (key === 'dayPlans' && (!isCivilDate(entry.date) || entry.capacityMinutes === undefined || !Array.isArray(entry.priorities))) return false;
       ids.add(entry.id);
       return true;
     });
@@ -195,6 +202,9 @@ export function planJsonImport(buffer: Buffer): JsonImportPlan {
     plan.counts[key] = records.length;
   }
 
+  if (plan.data.dayPlans && new Set(plan.data.dayPlans.map(plan => plan.date)).size !== plan.data.dayPlans.length) {
+    plan.errors.push('Os planos contêm datas repetidas.');
+  }
   validateGoalMilestones(plan);
 
   if (payload.version === PAGE_EXPORT_VERSION && plan.data.pages) {

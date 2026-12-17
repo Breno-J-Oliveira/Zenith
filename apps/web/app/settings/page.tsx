@@ -23,6 +23,8 @@ interface ImportPreview {
 const importLabels: Record<string, string> = {
   goals: 'Metas',
   tasks: 'Tarefas',
+  dayPlans: 'Planos do dia',
+  taskActivities: 'Histórico de tarefas (somente exportação)',
   routines: 'Rotinas',
   appointments: 'Compromissos',
   pages: 'Páginas',

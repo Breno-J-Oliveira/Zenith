@@ -37,6 +37,11 @@ export class TasksController {
     return this.tasksService.findPersonal(user.id, from);
   }
 
+  @Get('personal/:id/history')
+  personalHistory(@CurrentUser() user: ZenithUser, @Param('id') id: string) {
+    return this.tasksService.personalHistory(user.id, id);
+  }
+
   @Patch('personal/:id')
   updatePersonal(@CurrentUser() user: ZenithUser, @Param('id') id: string, @Body() body: unknown) {
     return this.tasksService.updatePersonal(user.id, id, body);

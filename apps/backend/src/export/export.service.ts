@@ -24,8 +24,8 @@ export class ExportService {
     this.logger.log(`Exportando dados JSON para userId=${userId}`);
     const [
       goals, tasks, routines, appointments,
-      pages, databases, notifications, chatThreads, chatMessages,
-    ] = await Promise.all([
+      pages, databases, notifications, chatThreads, chatMessages, dayPlans, taskActivities,
+    ] = await this.prisma.$transaction([
       this.prisma.goal.findMany({ where: { userId }, include: { milestones: true } }),
       this.prisma.task.findMany({ where: { userId } }),
       this.prisma.routine.findMany({ where: { userId } }),
@@ -38,14 +38,22 @@ export class ExportService {
       this.prisma.notification.findMany({ where: { userId } }),
       this.prisma.chatThread.findMany({ where: { userId } }),
       this.prisma.chatMessage.findMany({ where: { thread: { userId } } }),
+      this.prisma.dayPlan.findMany({ where: { userId } }),
+      this.prisma.taskActivity.findMany({ where: { userId }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] }),
     ]);
 
+    const taskById = new Map(tasks.map(task => [task.id, task]));
     const ownedPageIds = new Set(pages.map(page => page.id));
     return {
       version: PAGE_EXPORT_VERSION,
       exportedAt: new Date().toISOString(),
       userId,
       data: {
+        ...(dayPlans.length ? { dayPlans: dayPlans.map(plan => ({ ...plan, priorities: (JSON.parse(plan.priorities) as string[]).filter(id => {
+          const task = taskById.get(id);
+          return task && task.date === plan.date && task.status !== 'CANCELLED';
+        }) })) } : {}),
+        ...(taskActivities.length ? { taskActivities } : {}),
         goals,
         tasks,
         routines,

@@ -1,7 +1,7 @@
 # Backlog do Zenith
 
 **Planejamento inicial** 20/11/2026
-**Estado técnico** Atualizado em 13/12/2026 na branch `fix/auditoria-a061180`. Consulte o [plano de produto](PLANO-DE-PRODUTO-ZENITH.md).
+**Estado técnico** Atualizado em 17/12/2026 na branch `fix/auditoria-a061180`. Consulte o [plano de produto](PLANO-DE-PRODUTO-ZENITH.md).
 
 **M1** estabilizar · **M2** uso pessoal · **M3** teste externo · **M4** lançamento · **Depois** reavaliar após evidência.
 **Melhoria** altera capacidade presente no código ou no processo atual. **Nova** introduz uma capacidade adicional. Problemas formulados como hipótese ou risco precisam ser verificados na fase indicada.
@@ -20,8 +20,8 @@ Registro de 13/12/2026. **Concluído** significa que o escopo descrito tem evid�
 | Z-007 | Concluído | A jornada autenticada integra o workflow raiz e foi ampliada para captura, planejamento e reabertura por teclado na entrega 6 (`ea32d4e`). [CI](../.github/workflows/verify.yml) · [Auditoria](AUDITORIA-A061180-EXECUCAO.md) |
 | Z-008, Z-009 | Parcial | Há evidência de viewport móvel e fluxo por teclado nas entregas 5–6. Celular real, teclado virtual e leitor de tela continuam pendentes. [Auditoria](AUDITORIA-A061180-EXECUCAO.md) |
 | Z-010 | Concluído | Identidade por ocorrência e geração automática concorrente sem duplicação. Entrega 2 (`39def97`). [Auditoria](AUDITORIA-A061180-EXECUCAO.md) |
-| Z-011 | Parcial | Agenda permite ajustar horários. A prévia e a confirmação transacional de deslocamentos automáticos ainda estão na fila. [Calendário](../apps/backend/src/calendar/calendar.service.ts) |
-| Z-012, Z-072 | Parcial | Revisão semanal e próximos dias usam datas planejadas e estado atual. A evolução do histórico de adiamentos ainda precisa de evidência de uso. [Relatório](../apps/web/app/relatorio/page.tsx) · [M2](M2-PILOTO.md) |
+| Z-011 | Parcial | Reagendamento de ocorrências ganhou prévia sem escrita, confirmação transacional e rejeição de estado obsoleto. Criação de compromisso via scheduler ainda requer o mesmo tratamento para cobrir todo o item. [Calendário](../apps/backend/src/calendar/calendar.service.ts) |
+| Z-012, Z-072 | Parcial | Revisão semanal permite concluir, reabrir, mover para Hoje/Amanhã e devolver tarefas pessoais à caixa. Próximos dias usam datas planejadas e estado atual. A evolução do histórico de adiamentos ainda precisa de evidência de uso. [Relatório](../apps/web/app/relatorio/page.tsx) · [M2](M2-PILOTO.md) |
 | Z-013 | Parcial | Roteiro e métrica de piloto documentados. A conclusão da coleta e a decisão sobre M3 exigem evidência do uso diário. [M2](M2-PILOTO.md) |
 | Z-014, Z-015, Z-089, Z-090 | Parcial | Ensaio SQLite/uploads anterior → candidato → rollback executado com oito migrações e contagens preservadas. Troca dos serviços e validação de staging permanecem condicionadas ao ambiente e à autorização. [Operação](AUDITORIA-OPERACAO-BETA.md) |
 | Z-016 | Concluído | README revisto com estado de plataformas, stack atual, setup M1 e roadmap. [README](../README.md) |
@@ -35,7 +35,7 @@ Registro de 13/12/2026. **Concluído** significa que o escopo descrito tem evid�
 | Z-048 | Concluído | Atrasadas em Hoje com ações verificadas em navegador. Entrega 1 (`110c3c4`). [Auditoria](AUDITORIA-A061180-EXECUCAO.md) |
 | Z-052 | Concluído | Formulário de data e hora acionável por teclado e verificado em viewport móvel. Entrega 5 (`09c2368`). [Auditoria](AUDITORIA-A061180-EXECUCAO.md) |
 | Z-055 | Concluído | E9 (`970364a`) preserva passadas e concluídas ao excluir. Pular, recarregar, regerar e excluir pela interface passaram na jornada completa. [Auditoria](AUDITORIA-A061180-EXECUCAO.md) |
-| Z-056 | Parcial | Frequências diária, semanal e mensal e virada de data cobertas na entrega 3 (`9dd954d`). Dias úteis e seleção de dias permanecem no backlog. [Auditoria](AUDITORIA-A061180-EXECUCAO.md) |
+| Z-056 | Parcial | Frequências diária, semanal e mensal e virada de data cobertas na entrega 3 (`9dd954d`). Segunda a sexta implementada em `78e4865`; seleção livre de dias permanece aberta. [Auditoria](AUDITORIA-A061180-EXECUCAO.md) |
 | Z-073 | Concluído no escopo da entrega 3 | Lembretes seguem frequência da rotina e deduplicam reprocessamento concorrente (`9dd954d`). [Auditoria](AUDITORIA-A061180-EXECUCAO.md) |
 | Z-093 | Aberto | E10 preparou o gancho de remoção de arquivos. Exclusão de conta, dados relacionados e política de recuperação ainda dependem do fluxo completo. [UploadsService](../apps/backend/src/uploads/uploads.service.ts) |
 
@@ -225,3 +225,25 @@ A primeira fatia percorre **Z-003 → Z-004 → Z-005** e foi verificada em fixt
 A ordem atual de desenvolvimento está detalhada no plano de produto: Z-056 (segunda a sexta), planejamento do dia, revisão semanal Z-012/Z-072, prévia da agenda Z-011 e histórico/proteção dos dados Z-093. Os itens iniciais concluídos continuam como base e não devem ser reimplementados.
 
 **Z-056 permanece parcial:** esta fatia adiciona `weekdays` ao contrato existente, à tela de Rotinas, à geração compartilhada com lembretes, ao JSON e às ferramentas de IA. Seleção livre de dias e edição de série ainda estão abertas. Não há migração nem atualização dos dados do piloto. Aceite e limitações constam no plano.
+
+
+### Entrega de prioridades, revisão e agenda — 14/12/2026
+
+Push autorizado novamente pelo responsável. O bloqueio de publicação das rodadas de auditoria anteriores deixa de valer para os commits aprovados por verificação nesta rodada. O piloto continua preservado.
+
+- **Z-049 parcial:** até três prioridades por data e por conta, persistentes, com bloqueio de sobrescrita por outra aba. Reordenação explícita das prioridades ainda não foi entregue.
+- **Z-051 parcial:** disponibilidade informada em minutos e união dos blocos pendentes de rotinas/compromissos, recortada ao dia civil. Tarefas sem estimativas ficam explicitamente fora da soma; estimar tarefas pessoais é a próxima extensão.
+- **Z-011 parcial:** prévia/confirmar cobre reagendamento de ocorrências da agenda. O scheduler de criação de compromisso e ferramentas de IA possuem seus contratos próprios e não devem ser apresentados como cobertos por essa prévia.
+- **Z-012/Z-072 parcial:** ações na revisão semanal implementadas. Histórico e evidência de uso continuam necessários para validar o produto.
+- **Z-093 aberto:** excluir apenas User não basta: a sincronização recria identidade válida, ChatThread/Notification exigem limpeza explícita e NexusAuth pode ser compartilhado com outros produtos. Projetar exclusão Zenith separadamente do encerramento da identidade antes de conectar endpoints existentes.
+
+
+### Histórico pessoal e verificação geral — 17/12/2026
+
+- **Histórico parcial (Z-012/Z-072):** ações pessoais de Hoje e da revisão semanal registram mudança de data, conclusão e reabertura atomicamente. Repetir o mesmo estado não cria evento. O painel mostra os últimos 50 eventos da tarefa própria e informa que não existe reconstrução retroativa. O histórico acompanha a exportação JSON; a importação o identifica como somente exportação para não inventar eventos de execução.
+- **Limite do histórico:** alterações por PUT/toggle legados, calendário, scheduler e IA ainda não geram esses eventos. Não apresentar a fatia como trilha global. Exclusão da tarefa/usuário remove os eventos por cascade.
+- **Verificações nesta retomada:** compilação backend e build web passaram; 32 testes de autenticação passaram; lint direcionado sem erros (cinco avisos anteriores nas telas); duas auditorias npm zeradas. Migração TaskActivity aplicada apenas na base fictícia. Backup/restauração de User, Task, Page, DayPlan e TaskActivity passou com integridade e vínculos preservados.
+- **Regressão backend:** primeira execução de 100 casos teve 98 aprovados. A fixture de propostas não incluía TaskActivity; foi corrigida, e os quatro testes de propostas passaram na repetição, incluindo os dois que haviam falhado. A outra falha inicial foi o vencimento de uma transação no ambiente lento; a configuração de produção não foi afrouxada. A regressão final passou nos 100 testes do backend e na jornada Chromium em tela móvel simulada, incluindo planejamento, revisão, histórico, recorrência e confirmação de agenda com dados fictícios.
+- **Publicação:** o workflow passa a verificar também branches `fix/auditoria-*`. Integrar na main após fechar a verificação; dados do piloto continuam preservados.
+
+Próxima fila de produto: estimativas de tarefas pessoais no orçamento do dia; reordenação das três prioridades; seleção livre dos dias de rotina; aplicação de prévia à criação de compromissos; ampliar histórico para outros caminhos antes do fluxo completo Z-093. Coleta do piloto e celular físico seguem como validações com pessoas.

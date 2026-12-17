@@ -247,6 +247,19 @@ export class ImportService {
         increment('tasks');
       }
 
+      for (const plan of data.dayPlans ?? []) {
+        const priorities = plan.priorities!;
+        const tasks = await tx.task.findMany({ where: { userId, id: { in: priorities }, date: plan.date, status: { not: 'CANCELLED' } }, select: { id: true } });
+        if (tasks.length !== priorities.length) throw new JsonImportFailure('O plano contém prioridades ausentes ou fora da data. Nenhum registro foi gravado.');
+        const fields = { capacityMinutes: plan.capacityMinutes!, priorities: JSON.stringify(priorities) };
+        await tx.dayPlan.upsert({
+          where: { userId_date: { userId, date: plan.date } },
+          create: { ...fields, userId, date: plan.date },
+          update: { ...fields, revision: { increment: 1 } },
+        });
+        increment('dayPlans');
+      }
+
       for (const appointment of data.appointments ?? []) {
         const { id, title, date, startTime, endTime } = appointment;
         const fields = { title, date, startTime, endTime };

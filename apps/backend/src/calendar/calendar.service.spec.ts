@@ -39,7 +39,22 @@ function setup(duration = 60) {
       return [{ id: 'compromisso', date, title: 'Compromisso', startTime: '12:00', endTime: '13:00' }];
     },
   };
-  const collaborators = [goals, routines, scheduler, new ConflictResolver()] as unknown as ConstructorParameters<typeof CalendarService>;
+  const prisma = {
+    $transaction: async (run: (tx: unknown) => unknown) => run({
+      user: { updateMany: async () => ({ count: 1 }) },
+      task: {
+        findFirst: async ({ where }: { where: { id: string } }) => where.id === occurrenceId ? occurrence : null,
+        findMany: async () => [],
+        update: async ({ where, data }: { where: { id: string }; data: { date: string; time: string } }) => routines.updateGeneratedTask(account, where.id, data),
+      },
+      appointment: {
+        findFirst: async ({ where }: { where: { id: string } }) => where.id === 'compromisso' ? { title: 'Compromisso' } : null,
+        findMany: async () => [],
+      },
+      routine: { findMany: async () => [] },
+    }),
+  };
+  const collaborators = [goals, routines, scheduler, new ConflictResolver(), prisma] as unknown as ConstructorParameters<typeof CalendarService>;
   return { calendar: new CalendarService(...collaborators), writes };
 }
 

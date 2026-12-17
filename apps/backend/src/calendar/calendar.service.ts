@@ -1,4 +1,7 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { createHash } from 'node:crypto';
+import { Prisma } from '@prisma/client';
+import { PrismaService } from '../prisma.service';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { GoalsService } from '../goals/goals.service';
 import { RoutinesService } from '../routines/routines.service';
 import { SchedulerService } from '../scheduler/scheduler.service';
@@ -51,6 +54,7 @@ export class CalendarService {
     private readonly routinesService: RoutinesService,
     private readonly schedulerService: SchedulerService,
     private readonly conflictResolver: ConflictResolver,
+    private readonly prisma: PrismaService,
   ) {}
 
   async getEvents(userId: string, from: string, to: string): Promise<CalendarEvent[]> {
@@ -112,128 +116,108 @@ export class CalendarService {
     return events.sort((a, b) => a.start.localeCompare(b.start));
   }
 
-  async reschedule(userId: string, dto: RescheduleDTO): Promise<RescheduleResult> {
-    if (dto?.type !== 'task' && dto?.type !== 'appointment') {
-      throw new BadRequestException('Tipo de evento inválido.');
+  async previewReschedule(userId: string, dto: RescheduleDTO) {
+    return this.prisma.$transaction(tx => this.planReschedule(userId, dto, tx));
+  }
+
+  async confirmReschedule(userId: string, dto: RescheduleDTO & { revision: string }) {
+    if (typeof dto?.revision !== 'string' || !/^[a-f0-9]{64}$/.test(dto.revision)) {
+      throw new BadRequestException('Visualize o reagendamento antes de confirmar.');
     }
+    return this.commitReschedule(userId, dto, dto.revision);
+  }
+
+  // Contrato legado preservado; todas as gravações agora são atômicas.
+  async reschedule(userId: string, dto: RescheduleDTO): Promise<RescheduleResult> {
+    return this.commitReschedule(userId, dto);
+  }
+
+  private async commitReschedule(userId: string, dto: RescheduleDTO, revision?: string): Promise<RescheduleResult> {
+    return this.prisma.$transaction(async tx => {
+      // Adquire a trava de escrita SQLite antes de ler a agenda e calcular a proposta.
+      const { count } = await tx.user.updateMany({ where: { id: userId }, data: { id: userId } });
+      if (!count) throw new NotFoundException('Conta não encontrada.');
+      const plan = await this.planReschedule(userId, dto, tx);
+      if (revision !== undefined && revision !== plan.revision) {
+        throw new ConflictException('A agenda mudou. Visualize novamente antes de confirmar.');
+      }
+      if (dto.type === 'appointment') return plan;
+      const sourceId = plan.event.sourceId;
+      const target = { date: plan.event.start.slice(0, 10), time: plan.event.start.slice(11, 16) };
+      await tx.task.update({ where: { id: sourceId, userId }, data: target });
+      for (const move of plan.moved) {
+        await tx.task.update({ where: { id: move.taskId, userId }, data: move.to });
+      }
+      return { ...plan, message: plan.moved.length ? `Reagendamento confirmado. ${plan.moved.length} ocorrência(s) reorganizada(s).` : 'Tarefa reagendada sem conflitos.' };
+    });
+  }
+
+  private async planReschedule(userId: string, dto: RescheduleDTO, tx: Prisma.TransactionClient): Promise<RescheduleResult & { revision: string }> {
+    if (dto?.type !== 'task' && dto?.type !== 'appointment') throw new BadRequestException('Tipo de evento inválido.');
     const pattern = dto.type === 'task' ? /^cal-rtask-(\S+)$/ : /^cal-appt-(\S+)$/;
     const match = typeof dto.eventId === 'string' ? pattern.exec(dto.eventId) : null;
     if (!match || match[0] !== dto.eventId) throw new BadRequestException('Identificador de evento inválido.');
     const sourceId = match[1];
-
     const start = parseCalendarDateTime(dto.newStart, 'O início', '08:00');
     const end = dto.newEnd === undefined ? undefined : parseCalendarDateTime(dto.newEnd, 'O fim', '00:00');
-    if (end && end.civilInstant <= start.civilInstant) {
-      throw new BadRequestException('O fim deve ocorrer depois do início.');
+    if (end && (end.civilInstant <= start.civilInstant || end.civilInstant - start.civilInstant > 86400000)) {
+      throw new BadRequestException('O fim deve ocorrer após o início, com duração de até 1440 minutos.');
     }
-    const { date: newDate, time: newTime } = start;
-
-    if (dto.type === 'task') {
-      const occurrence = (await this.routinesService.getGeneratedTasks(userId)).find(item => item.id === sourceId);
-      if (!occurrence) throw new NotFoundException('Ocorrência de rotina não encontrada.');
-      const taskDuration = (occurrence as { duration?: number }).duration ?? 60;
-      if (!Number.isInteger(taskDuration) || taskDuration <= 0 || taskDuration > 1440) {
-        throw new BadRequestException('A duração da ocorrência deve ser positiva e de até 1440 minutos.');
-      }
-      if (end && end.civilInstant - start.civilInstant > 24 * 60 * 60 * 1000) {
-        throw new BadRequestException('A duração não pode superar 1440 minutos.');
-      }
-
-      const task = await this.routinesService.updateGeneratedTask(userId, sourceId, {
-        date: newDate,
-        time: newTime,
-      } as any);
-
-      // Check for conflicts with other events on the new date
-      const dayTasks = await this.routinesService.getTasksForDate(userId, newDate);
-      const moved: RescheduleResult['moved'] = [];
-
-      const taskStart = this.conflictResolver.toMinutes(newTime);
-      const taskEnd = taskStart + taskDuration;
-
-      for (const other of dayTasks) {
-        if (other.id === sourceId) continue;
-        const otherTime = (other as any).time || '00:00';
-        const otherDuration = (other as any).duration || 60;
-        const otherStart = this.conflictResolver.toMinutes(otherTime);
-        const otherEnd = otherStart + otherDuration;
-
-        if (this.conflictResolver.hasConflict(taskStart, taskEnd, otherStart, otherEnd)) {
-          const busy = await this.buildBusyListForDate(userId, newDate, other.id, sourceId);
-          const newSlot = this.conflictResolver.findFreeSlot({
-            conflictStart: taskStart,
-            conflictEnd: taskEnd,
-            duration: otherDuration,
-            busy,
-          });
-          if (newSlot) {
-            await this.routinesService.updateGeneratedTask(userId, other.id, { time: newSlot.time } as any);
-            moved.push({
-              taskId: other.id,
-              taskTitle: other.title,
-              from: { date: newDate, time: otherTime },
-              to: { date: newDate, time: newSlot.time },
-            });
-          }
-        }
-      }
-
-      const message = moved.length > 0
-        ? `Reorganizei sua rotina do dia ${newDate.split('-').reverse().join('/')}. ${moved.map(m => `${m.taskTitle} movida para ${m.to.time}`).join(', ')}.`
-        : 'Tarefa reagendada sem conflitos.';
-
-      const event: CalendarEvent = {
-        id: `cal-rtask-${sourceId}`,
-        title: task?.title || 'Task',
-        start: dto.newStart,
-        end: dto.newEnd ?? this.endOfOccurrence(newDate, taskEnd),
-        type: 'routine',
-        sourceId,
-        done: task?.completed,
+    if (dto.type === 'appointment') {
+      const appointment = await tx.appointment.findFirst({ where: { id: sourceId, userId } });
+      if (!appointment) throw new NotFoundException('Compromisso não encontrado.');
+      return {
+        event: { id: dto.eventId, sourceId, type: 'appointment', title: appointment.title, start: dto.newStart, end: dto.newEnd || dto.newStart },
+        moved: [], message: 'Compromissos não podem ser reagendados via drag-and-drop ainda.', revision: this.revision(appointment),
       };
-
-      return { event, moved, message };
     }
-
-    const appointments = await this.schedulerService.findAll(userId);
-    if (!appointments.some((appointment) => appointment.id === sourceId)) {
-      throw new NotFoundException('Compromisso não encontrado');
+    const source = await tx.task.findFirst({ where: { id: sourceId, userId, routineId: { not: null }, status: { not: 'CANCELLED' } } });
+    if (!source) throw new NotFoundException('Ocorrência de rotina não encontrada.');
+    const duration = source.duration ?? 60;
+    if (!Number.isInteger(duration) || duration <= 0 || duration > 1440) throw new BadRequestException('A duração da ocorrência deve ser positiva e de até 1440 minutos.');
+    const previousDate = addCivilDays(start.date, -1);
+    const nextDate = addCivilDays(start.date, 1);
+    const dayOffset = (date: string | null) => date === previousDate ? -1440 : date === nextDate ? 1440 : 0;
+    const tasks = await tx.task.findMany({ where: { userId, routineId: { not: null }, date: { in: [previousDate, start.date, nextDate] }, status: { not: 'CANCELLED' } }, orderBy: [{ time: 'asc' }, { id: 'asc' }] });
+    const appointments = await tx.appointment.findMany({ where: { userId, date: { in: [previousDate, start.date, nextDate] } }, orderBy: { id: 'asc' } });
+    const routines = await tx.routine.findMany({ where: { userId }, select: { id: true, adaptable: true }, orderBy: { id: 'asc' } });
+    const revision = this.revision({ userId, source, tasks, appointments, routines, target: { date: start.date, time: start.time } });
+    const taskStart = this.conflictResolver.toMinutes(start.time);
+    const taskEnd = taskStart + duration;
+    const moved: RescheduleResult['moved'] = [];
+    const positions = new Map(tasks.filter(t => t.id !== sourceId).map(t => [t.id, {
+      ...t, start: dayOffset(t.date) + this.conflictResolver.toMinutes(t.time || '00:00'), duration: t.duration || 60,
+    }]));
+    const fixed = appointments.map(a => ({
+      start: dayOffset(a.date) + this.conflictResolver.toMinutes(a.startTime),
+      end: dayOffset(a.date) + this.conflictResolver.toMinutes(a.endTime),
+    }));
+    if (fixed.some(slot => this.conflictResolver.hasConflict(taskStart, taskEnd, slot.start, slot.end))) {
+      throw new ConflictException('Esse horário conflita com um compromisso. Escolha outro horário.');
     }
+    const adaptable = new Map(routines.map(r => [r.id, r.adaptable]));
+    for (const other of positions.values()) {
+      if (!this.conflictResolver.hasConflict(taskStart, taskEnd, other.start, other.start + other.duration)) continue;
+      if (other.completed || other.status === 'COMPLETED' || adaptable.get(other.routineId!) === false || other.date !== start.date) {
+        throw new ConflictException('Esse horário conflita com uma ocorrência que não pode ser movida automaticamente.');
+      }
+      const busy = [...fixed, { start: taskStart, end: taskEnd }, ...Array.from(positions.values()).filter(t => t.id !== other.id).map(t => ({ start: t.start, end: t.start + t.duration }))];
+      const slot = this.conflictResolver.findFreeSlot({ conflictStart: taskStart, conflictEnd: taskEnd, duration: other.duration, busy });
+      if (!slot) throw new ConflictException('Não há horário livre para reorganizar todas as ocorrências. Escolha outro horário.');
+      moved.push({ taskId: other.id, taskTitle: other.title, from: { date: other.date!, time: other.time || '00:00' }, to: { date: start.date, time: slot.time } });
+      other.start = this.conflictResolver.toMinutes(slot.time);
+    }
+    const event: CalendarEvent = { id: dto.eventId, sourceId, type: 'routine', title: source.title, start: start.date + 'T' + start.time + ':00', end: this.endOfOccurrence(start.date, taskEnd), done: source.completed };
+    return { event, moved, revision, message: moved.length ? `A proposta reorganiza ${moved.length} ocorrência(s). Nada foi salvo ainda.` : 'Prévia sem conflitos. Nada foi salvo ainda.' };
+  }
 
-    const event: CalendarEvent = {
-      id: `cal-appt-${sourceId}`,
-      title: 'Appointment',
-      start: dto.newStart,
-      end: dto.newEnd || dto.newStart,
-      type: 'appointment',
-      sourceId,
-    };
-    return { event, moved: [], message: 'Compromissos não podem ser reagendados via drag-and-drop ainda.' };
+  private revision(value: unknown): string {
+    return createHash('sha256').update(JSON.stringify(value)).digest('hex');
   }
 
   private endOfOccurrence(date: string, endMinutes: number): string {
     const endDate = addCivilDays(date, Math.floor(endMinutes / 1440));
     const endTime = this.conflictResolver.fromMinutes(endMinutes % 1440);
     return endDate + 'T' + endTime + ':00';
-  }
-
-  private async buildBusyListForDate(userId: string, date: string, excludeTaskId: string, alsoExcludeTaskId: string) {
-    const dayTasks = await this.routinesService.getTasksForDate(userId, date);
-    const busy = dayTasks
-      .filter(t => t.id !== excludeTaskId && t.id !== alsoExcludeTaskId)
-      .map(t => {
-        const s = this.conflictResolver.toMinutes((t as any).time || '00:00');
-        return { start: s, end: s + ((t as any).duration || 60) };
-      });
-
-    const appointments = await this.schedulerService.findAll(userId);
-    for (const appt of appointments.filter(a => a.date === date)) {
-      busy.push({
-        start: this.conflictResolver.toMinutes(appt.startTime),
-        end: this.conflictResolver.toMinutes(appt.endTime),
-      });
-    }
-
-    return busy;
   }
 }

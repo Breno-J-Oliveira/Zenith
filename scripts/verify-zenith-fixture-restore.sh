@@ -48,7 +48,7 @@ import sys
 
 source_path = pathlib.Path(sys.argv[1]).resolve()
 restored_path = pathlib.Path(sys.argv[2]).resolve()
-tables = ('User', 'Task', 'Page')
+tables = ('User', 'Task', 'Page', 'DayPlan', 'TaskActivity')
 
 def counts(database):
     return tuple(database.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0] for table in tables)
@@ -60,7 +60,7 @@ with sqlite3.connect(source_path.as_uri() + '?mode=ro', uri=True) as source:
 with sqlite3.connect(restored_path.as_uri() + '?mode=ro', uri=True) as restored:
     assert restored.execute('PRAGMA integrity_check').fetchone() == ('ok',)
     assert restored.execute('PRAGMA foreign_key_check').fetchall() == []
-    assert all(original)
+    assert all(original[:3])
     assert counts(restored) == original
 print('SQLite fictício restaurado com integridade e vínculos verificados.')
 PY

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { civilDateAnchor } from '../../../../packages/shared/src/civil-date';
-import { moveCalendarEvent, type CalendarEvent } from './events';
+import { confirmCalendarMove, previewCalendarMove, moveCalendarEvent, type CalendarMovePreview, type CalendarEvent } from './events';
 
 interface Props {
   event: CalendarEvent;
@@ -20,6 +20,7 @@ export function EditCalendarEventDialog({ event, onCancel, onSaved, onOpenAppoin
   const [errors, setErrors] = useState<{ date?: string; time?: string }>({});
   const [saveError, setSaveError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [preview, setPreview] = useState<CalendarMovePreview>();
   const isRoutine = event.type === 'routine';
 
   useEffect(() => {
@@ -47,10 +48,19 @@ export function EditCalendarEventDialog({ event, onCancel, onSaved, onOpenAppoin
 
     setSaving(true);
     try {
-      const message = await moveCalendarEvent(event, isRoutine ? date + 'T' + time + ':00' : date);
-      onSaved(message);
+      const newStart = date + 'T' + time + ':00';
+      if (isRoutine && !preview) {
+        setPreview(await previewCalendarMove(event, newStart));
+        setSaving(false);
+      } else if (isRoutine && preview) {
+        const saved = await confirmCalendarMove(event, newStart, preview.revision);
+        onSaved(saved.message);
+      } else {
+        onSaved(await moveCalendarEvent(event, date));
+      }
     } catch {
-      setSaveError('Não foi possível reagendar o item. Confira os dados antes de tentar novamente.');
+      setPreview(undefined);
+      setSaveError('Não foi possível reagendar. A agenda pode ter mudado ou o horário está ocupado. Confira os dados e visualize novamente.');
       setSaving(false);
     }
   }
@@ -71,7 +81,7 @@ export function EditCalendarEventDialog({ event, onCancel, onSaved, onOpenAppoin
         </div>
       ) : (
         <form className="mt-4 space-y-4" noValidate onSubmit={save}>
-          <fieldset disabled={saving} className="grid min-w-0 gap-3 sm:grid-cols-2">
+          <fieldset disabled={saving || Boolean(preview)} className="grid min-w-0 gap-3 sm:grid-cols-2">
             <div className="min-w-0">
               <label htmlFor="calendar-edit-date" className="text-sm font-semibold">Data</label>
               <input id="calendar-edit-date" ref={dateField} className="input mt-1 min-h-11 min-w-0 w-full" type="date" value={date}
@@ -89,9 +99,19 @@ export function EditCalendarEventDialog({ event, onCancel, onSaved, onOpenAppoin
               </div>
             )}
           </fieldset>
+          {preview && (
+            <section aria-labelledby="calendar-preview-title" className="space-y-2 rounded-lg border border-[var(--border-default)] p-3">
+              <h3 id="calendar-preview-title" className="font-semibold">Confira antes de confirmar</h3>
+              <p className="text-sm">{event.title}: {date.split('-').reverse().join('/')} às {time}. Nada foi salvo ainda.</p>
+              {preview.moved.length ? <ul className="space-y-2 text-sm">{preview.moved.map(move => (
+                <li key={move.taskId}>{move.taskTitle}: {move.from.time} → {move.to.time} em {move.to.date.split('-').reverse().join('/')}</li>
+              ))}</ul> : <p className="text-sm">Os outros itens mantêm seus horários.</p>}
+              <button type="button" className="btn btn-secondary min-h-11" disabled={saving} onClick={() => setPreview(undefined)}>Revisar data e hora</button>
+            </section>
+          )}
           {saveError && <p role="alert" className="text-sm text-[var(--color-danger)]">{saveError}</p>}
           <div className="flex flex-wrap gap-2">
-            <button type="submit" className="btn btn-primary min-h-11" disabled={saving}>{saving ? 'Salvando…' : 'Salvar'}</button>
+            <button type="submit" className="btn btn-primary min-h-11" disabled={saving}>{saving ? 'Aguarde…' : preview ? 'Confirmar reagendamento' : 'Salvar'}</button>
             <button type="button" className="btn btn-ghost min-h-11" disabled={saving} onClick={onCancel}>Cancelar</button>
           </div>
         </form>

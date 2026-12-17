@@ -38,6 +38,23 @@ test('calendar scopes reads and rescheduling to the authenticated account', asyn
     routineTasks as any,
     scheduler as any,
     new ConflictResolver(),
+    {
+      $transaction: async (run: (tx: unknown) => unknown) => run({
+        user: { updateMany: async () => ({ count: 1 }) },
+        task: {
+          findFirst: async ({ where }: { where: { id: string; userId: string } }) =>
+            (await routineTasks.getGeneratedTasks(where.userId)).find(task => task.id === where.id) ?? null,
+          findMany: async () => [],
+          update: async ({ where }: { where: { id: string; userId: string } }) => routineTasks.updateGeneratedTask(where.userId, where.id),
+        },
+        routine: { findMany: async () => [] },
+        appointment: {
+          findFirst: async ({ where }: { where: { id: string; userId: string } }) =>
+            (await scheduler.findAll(where.userId)).find(item => item.id === where.id) ?? null,
+          findMany: async () => [],
+        },
+      }),
+    } as any,
   );
 
   const firstEvents = await calendar.getEvents(firstUser, date, date);

@@ -359,6 +359,52 @@ async function verify() {
     assert.equal(closedPast.completed, true);
     const returnedToInbox = await request(api + '/tasks/' + overdueTasks[2].id, { token: ownerToken });
     assert.ok(returnedToInbox.date == null);
+    // Planejar o dia persiste prioridades e disponibilidade sem misturar contas.
+    const priorityTasks = [];
+    for (let index = 1; index <= 3; index++) {
+      const priority = await request(api + '/tasks/capture', {
+        body: { title: 'Prioridade diária fictícia ' + index, requestId: randomUUID() },
+        token: ownerToken, expected: 201,
+      });
+      const scheduled = await fetch(api + '/tasks/personal/' + priority.id, {
+        method: 'PATCH', headers: { Authorization: 'Bearer ' + ownerToken, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ date: civilToday }), signal: AbortSignal.timeout(15_000),
+      });
+      assert.equal(scheduled.status, 200);
+      priorityTasks.push(priority);
+    }
+    await page.reload();
+    const dayPlanner = page.getByRole('region', { name: 'Planejar meu dia', exact: true });
+    const availableMinutes = dayPlanner.getByLabel('Tempo disponível hoje (minutos)', { exact: true });
+    await availableMinutes.fill('60');
+    for (const priority of priorityTasks) {
+      await dayPlanner.getByRole('checkbox', { name: priority.title, exact: true }).check();
+    }
+    await dayPlanner.getByText('Prioridades de hoje (3/3)', { exact: true }).waitFor();
+    assert.ok(await dayPlanner.locator('input[type="checkbox"]:not(:checked)').first().isDisabled(),
+      'Uma quarta prioridade não deve ser selecionável.');
+    const dayPlanUrl = api + '/day-plan?date=' + civilToday;
+    const [savedDayPlan] = await Promise.all([
+      page.waitForResponse(response => response.url() === dayPlanUrl && response.request().method() === 'PUT'),
+      dayPlanner.getByRole('button', { name: 'Salvar plano do dia', exact: true }).press('Enter'),
+    ]);
+    assert.equal(savedDayPlan.status(), 200);
+    const savedPlan = await savedDayPlan.json();
+    assert.equal(savedPlan.capacityMinutes, 60);
+    assert.deepEqual(savedPlan.priorities, priorityTasks.map(priority => priority.id));
+    assert.equal(savedPlan.revision, 1);
+    await dayPlanner.getByText('Plano do dia salvo.', { exact: true }).waitFor();
+    await page.reload();
+    await availableMinutes.waitFor();
+    assert.equal(await availableMinutes.inputValue(), '60');
+    for (const priority of priorityTasks) {
+      assert.ok(await dayPlanner.getByRole('checkbox', { name: priority.title, exact: true }).isChecked());
+    }
+    assert.deepEqual(await request(dayPlanUrl, { token: ownerToken }), savedPlan);
+    assert.deepEqual(await request(dayPlanUrl, { token: visitorToken }), {
+      date: civilToday, capacityMinutes: 480, priorities: [], revision: 0,
+    });
+
     const generatedRoutineTitle = 'Rotina criada automaticamente';
     const dailyRoutine = await request(api + '/routines', {
       body: { title: generatedRoutineTitle, frequency: 'daily', time: '09:30', duration: 20 },
@@ -506,15 +552,28 @@ async function verify() {
     await page.reload();
     assert.equal((await request(api + '/tasks/' + task.id, { token: ownerToken })).date, tomorrowDate);
     await page.getByRole('button', { name: 'Grade', exact: true }).click();
-    const routineSchedule = editSchedule(generatedRoutineTitle).first();
+    // O mês pode ocultar a ocorrência de hoje atrás de +mais quando há várias prioridades.
+    // A visão diária seleciona a ocorrência pela data, sem depender da ordem dos nós do mês.
+    await page.locator('.fc-timeGridDay-button').click();
+    const routineSchedule = editSchedule(generatedRoutineTitle);
     await routineSchedule.press('Enter');
     assert.equal(await scheduleEditor.getByLabel('Data', { exact: true }).inputValue(), civilToday);
     await scheduleEditor.getByLabel('Hora', { exact: true }).fill('11:10');
-    const [routineMove] = await Promise.all([
-      page.waitForResponse(response => response.url() === api + '/calendar/reschedule' && response.request().method() === 'PATCH'),
+    const eventsBeforePreview = await request(api + '/calendar?from=' + civilToday + '&to=' + civilToday, { token: ownerToken });
+    const [routinePreview] = await Promise.all([
+      page.waitForResponse(response => response.url() === api + '/calendar/reschedule/preview' && response.request().method() === 'POST'),
       scheduleEditor.getByRole('button', { name: 'Salvar', exact: true }).press('Enter'),
     ]);
-    assert.equal(routineMove.status(), 200);
+    assert.equal(routinePreview.status(), 201);
+    await scheduleEditor.getByRole('heading', { name: 'Confira antes de confirmar', exact: true }).waitFor();
+    await scheduleEditor.getByText('Nada foi salvo ainda', { exact: false }).waitFor();
+    const eventsDuringPreview = await request(api + '/calendar?from=' + civilToday + '&to=' + civilToday, { token: ownerToken });
+    assert.deepEqual(eventsDuringPreview, eventsBeforePreview, 'A prévia não pode gravar os deslocamentos.');
+    const [routineMove] = await Promise.all([
+      page.waitForResponse(response => response.url() === api + '/calendar/reschedule/confirm' && response.request().method() === 'POST'),
+      scheduleEditor.getByRole('button', { name: 'Confirmar reagendamento', exact: true }).press('Enter'),
+    ]);
+    assert.equal(routineMove.status(), 201);
     await scheduleEditor.waitFor({ state: 'hidden' });
     await page.reload();
     const eventsAfterMove = await request(api + '/calendar?from=' + civilToday + '&to=' + civilToday, { token: ownerToken });
@@ -883,6 +942,125 @@ async function verify() {
     await routineCard.waitFor({ state: 'hidden' });
     assert.equal((await request(api + '/tasks/' + toComplete.id, { token: ownerToken })).completed, true);
     await request(api + '/tasks/' + toRemove.id, { token: ownerToken, expected: 404 });
+
+    // Novas rotinas de segunda a sexta: entrada normal, recarga e geração persistente.
+    const weekdayTitle = 'Planejamento de segunda a sexta';
+    await page.getByRole('button', { name: 'Nova rotina', exact: true }).click();
+    await page.getByLabel('Nome', { exact: true }).fill(weekdayTitle);
+    await page.getByRole('combobox', { name: 'Frequência', exact: true }).selectOption('weekdays');
+    await page.getByLabel('Horário', { exact: true }).fill('08:15');
+    await page.getByLabel('Duração em minutos', { exact: true }).fill('15');
+    const [weekdayCreation] = await Promise.all([
+      page.waitForResponse(response => response.url() === api + '/routines' && response.request().method() === 'POST'),
+      page.getByRole('button', { name: 'Criar rotina', exact: true }).press('Enter'),
+    ]);
+    assert.equal(weekdayCreation.status(), 201);
+    const weekdayRoutine = await weekdayCreation.json();
+    assert.equal(weekdayRoutine.frequency, 'weekdays');
+    const weekdayCard = page.getByRole('listitem').filter({
+      has: page.getByRole('heading', { name: weekdayTitle, exact: true }),
+    });
+    await page.reload();
+    await weekdayCard.getByText('De segunda a sexta, inclusive feriados', { exact: true }).waitFor();
+    await weekdayCard.getByRole('button', { name: 'Editar', exact: true }).click();
+    assert.equal(await weekdayCard.getByRole('combobox', { name: 'Frequência', exact: true }).inputValue(), 'weekdays');
+    await weekdayCard.getByRole('button', { name: 'Cancelar', exact: true }).click();
+    const [weekdayGenerated] = await Promise.all([
+      page.waitForResponse(response => response.url() === api + '/routines/' + weekdayRoutine.id + '/generate-tasks?days=7'),
+      weekdayCard.getByRole('button', { name: 'Gerar agora', exact: true }).press('Enter'),
+    ]);
+    assert.equal(weekdayGenerated.status(), 201);
+    assert.equal((await weekdayGenerated.json()).length, 5);
+    const generateWeekdays = () => request(api + '/routines/' + weekdayRoutine.id + '/generate-tasks?days=14', {
+      body: {}, token: ownerToken, expected: 201,
+    });
+    await generateWeekdays();
+    const weekdayExport = await request(api + '/export/json', { token: ownerToken });
+    const weekdayOccurrences = weekdayExport.data.tasks.filter(record => record.routineId === weekdayRoutine.id);
+    assert.equal(weekdayOccurrences.length, 10);
+    assert.ok(weekdayOccurrences.every(record => {
+      const day = new Date(record.date + 'T12:00:00Z').getUTCDay();
+      return day >= 1 && day <= 5;
+    }));
+    assert.equal((await generateWeekdays()).length, 0, 'Repetir a geração não deve duplicar ocorrências.');
+    assert.ok(!(await request(api + '/routines', { token: visitorToken })).some(record => record.id === weekdayRoutine.id));
+
+    // Revisão semanal acionável: perder a resposta não deve inverter a conclusão.
+    const reviewTitle = 'Decidir destino na revisão semanal';
+    const reviewTask = await request(api + '/tasks/capture', {
+      body: { title: reviewTitle, requestId: randomUUID() }, token: ownerToken, expected: 201,
+    });
+    const reviewUrl = api + '/tasks/' + reviewTask.id;
+    const reviewWriteUrl = api + '/tasks/personal/' + reviewTask.id;
+    const scheduleReview = await fetch(reviewWriteUrl, {
+      method: 'PATCH', headers: { Authorization: 'Bearer ' + ownerToken, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ date: yesterdayDate }), signal: AbortSignal.timeout(15_000),
+    });
+    assert.equal(scheduleReview.status, 200);
+    await page.goto(web + '/relatorio/');
+    const reviewRow = page.getByRole('listitem').filter({ has: page.getByText(reviewTitle, { exact: true }) });
+    await reviewRow.getByRole('button', { name: 'Concluir ' + reviewTitle, exact: true }).waitFor();
+    let loseReviewResponse = true;
+    await page.route(reviewWriteUrl, async route => {
+      if (loseReviewResponse && route.request().method() === 'PATCH' && route.request().postDataJSON().completed === true) {
+        loseReviewResponse = false;
+        const saved = await route.fetch();
+        assert.equal(saved.status(), 200);
+        return route.abort();
+      }
+      return route.continue();
+    });
+    await reviewRow.getByRole('button', { name: 'Concluir ' + reviewTitle, exact: true }).press('Enter');
+    await reviewRow.getByRole('alert').waitFor();
+    assert.equal((await request(reviewUrl, { token: ownerToken })).completed, true);
+    await reviewRow.getByRole('button', { name: 'Tentar novamente', exact: true }).press('Enter');
+    await reviewRow.getByRole('button', { name: 'Reabrir ' + reviewTitle, exact: true }).waitFor();
+    assert.equal((await request(reviewUrl, { token: ownerToken })).completed, true);
+    await page.unroute(reviewWriteUrl);
+    await page.reload();
+    await reviewRow.getByRole('button', { name: 'Reabrir ' + reviewTitle, exact: true }).press('Enter');
+    await reviewRow.getByRole('button', { name: 'Concluir ' + reviewTitle, exact: true }).waitFor();
+    const [reviewToday] = await Promise.all([
+      page.waitForResponse(response => response.url() === reviewWriteUrl && response.request().method() === 'PATCH'),
+      reviewRow.getByRole('button', { name: 'Hoje', exact: true }).press('Enter'),
+    ]);
+    assert.equal((await reviewToday.json()).date, civilToday);
+    const [reviewTomorrow] = await Promise.all([
+      page.waitForResponse(response => response.url() === reviewWriteUrl && response.request().method() === 'PATCH'),
+      reviewRow.getByRole('button', { name: 'Amanhã', exact: true }).press('Enter'),
+    ]);
+    assert.equal((await reviewTomorrow.json()).date, tomorrowDate);
+    await reviewRow.waitFor({ state: 'hidden' });
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Resumo da revisão');
+    await page.getByRole('button', { name: 'Próximos 7 dias', exact: true }).click();
+    await reviewRow.getByRole('button', { name: 'Caixa de entrada', exact: true }).waitFor();
+    const [reviewInbox] = await Promise.all([
+      page.waitForResponse(response => response.url() === api + '/tasks/personal/' + reviewTask.id && response.request().method() === 'PATCH'),
+      reviewRow.getByRole('button', { name: 'Caixa de entrada', exact: true }).press('Enter'),
+    ]);
+    assert.equal(reviewInbox.status(), 200);
+    await reviewRow.waitFor({ state: 'hidden' });
+    await page.reload();
+    await page.getByRole('heading', { name: 'Revisão semanal', exact: true }).waitFor();
+    assert.ok((await request(reviewUrl, { token: ownerToken })).date == null);
+    const reviewInboxContents = await request(api + '/tasks/personal?from=' + civilToday, { token: ownerToken });
+    assert.ok(reviewInboxContents.inbox.some(record => record.id === reviewTask.id));
+    await request(reviewUrl, { token: visitorToken, expected: 404 });
+    const activityUrl = api + '/tasks/personal/' + reviewTask.id + '/history';
+    const activities = await request(activityUrl, { token: ownerToken });
+    assert.equal(activities.filter(event => event.kind === 'completed').length, 1, 'Retry não duplica conclusão no histórico');
+    assert.equal(activities.filter(event => event.kind === 'reopened').length, 1);
+    assert.ok(activities.some(event => event.kind === 'rescheduled' && event.toDate === null));
+    await request(activityUrl, { token: visitorToken, expected: 404 });
+    await page.goto(web + '/hoje/');
+    await page.getByRole('button', { name: 'Ver histórico: ' + reviewTitle, exact: true }).click();
+    const historyPanel = page.getByRole('region', { name: 'Histórico da tarefa', exact: true });
+    await historyPanel.getByText('Devolvida à caixa de entrada.', { exact: true }).waitFor();
+    await historyPanel.getByText('Concluída.', { exact: true }).waitFor();
+    await historyPanel.getByRole('button', { name: 'Fechar histórico', exact: true }).press('Escape');
+    assert.equal(await historyPanel.count(), 0);
+    assert.ok(await page.getByRole('button', { name: 'Ver histórico: ' + reviewTitle, exact: true }).evaluate(element => element === document.activeElement));
+
 
     const signedOutToken = (await context.cookies()).find(cookie => cookie.name === 'zenith_access')?.value;
     assert.ok(signedOutToken, 'O logout deve ser verificado com a sessão que estava ativa');

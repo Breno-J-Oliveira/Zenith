@@ -126,15 +126,33 @@ export class TasksService {
       throw new BadRequestException('Informe uma data válida (AAAA-MM-DD), null ou um estado de conclusão booleano.');
     }
 
-    try {
-      const record = await this.prisma.task.update({ where: { id, userId, ...PERSONAL_TASK }, data });
+    return this.prisma.$transaction(async tx => {
+      // A trava de escrita vem antes da leitura; retries concorrentes observam o estado já salvo.
+      const where = { id, userId, ...PERSONAL_TASK };
+      const { count } = await tx.task.updateMany({ where, data: { id } });
+      if (!count) throw new NotFoundException('Tarefa pessoal não encontrada.');
+      const previous = await tx.task.findUniqueOrThrow({ where: { id } });
+      const dateChanged = 'date' in body && previous.date !== body.date;
+      const completionChanged = 'completed' in body &&
+        (previous.completed !== body.completed || previous.status !== (body.completed ? 'COMPLETED' : 'ACTIVE'));
+      if (!dateChanged && !completionChanged) return this.toTask(previous);
+      const record = await tx.task.update({ where, data });
+      await tx.taskActivity.create({ data: {
+        userId, taskId: id,
+        kind: dateChanged ? 'rescheduled' : body.completed ? 'completed' : 'reopened',
+        fromDate: previous.date, toDate: record.date,
+      } });
       return this.toTask(record);
-    } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
-        throw new NotFoundException('Tarefa pessoal não encontrada.');
-      }
-      throw error;
-    }
+    });
+  }
+
+  async personalHistory(userId: string, taskId: string) {
+    const task = await this.prisma.task.findFirst({ where: { id: taskId, userId, ...PERSONAL_TASK }, select: { id: true } });
+    if (!task) throw new NotFoundException('Tarefa pessoal não encontrada.');
+    return this.prisma.taskActivity.findMany({
+      where: { userId, taskId }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 50,
+      select: { id: true, kind: true, fromDate: true, toDate: true, createdAt: true },
+    });
   }
 
   async findAll(

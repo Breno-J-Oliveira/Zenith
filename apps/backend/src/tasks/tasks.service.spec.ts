@@ -127,8 +127,13 @@ test('tarefas pessoais separam atrasadas, caixa e próximas com limite e isolame
 test('triage and completion use absolute states with a scoped write', async () => {
   type TaskMutation = { date?: string | null; completed?: boolean; status?: string };
   let task = { id: 'task-a', date: null, completed: false, status: 'ACTIVE', createdAt: new Date() };
-  const service = new TasksService(null, {
+  const tx = {
     task: {
+      async updateMany({ where }: { where: { id: string; userId: string } }) {
+        assert.deepEqual(where, { id: where.id, userId: firstUserId, ...personal });
+        return { count: where.id === task.id ? 1 : 0 };
+      },
+      async findUniqueOrThrow() { return { ...task }; },
       async update({ where, data }: { where: object; data: TaskMutation }) {
         assert.deepEqual(where, { id: ('id' in where ? where.id : undefined), userId: firstUserId, ...personal });
         if (!('id' in where) || where.id !== task.id) throw knownError('P2025');
@@ -136,7 +141,9 @@ test('triage and completion use absolute states with a scoped write', async () =
         return task;
       },
     },
-  } as any);
+    taskActivity: { async create() {} },
+  };
+  const service = new TasksService(null, { $transaction: async (run: (client: typeof tx) => unknown) => run(tx) } as any);
 
   assert.equal((await service.updatePersonal(firstUserId, task.id, { date: day })).date, day);
   for (const completed of [true, true, false, false]) {

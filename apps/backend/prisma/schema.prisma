@@ -16,6 +16,7 @@ model User {
   theme        String   @default("red")
   createdAt    DateTime @default(now())
 
+  dayPlans     DayPlan[]
   goals        Goal[]
   tasks        Task[]
   routines     Routine[]
@@ -77,6 +78,8 @@ model Task {
 
   user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   goal        Goal?    @relation(fields: [goalId], references: [id], onDelete: Cascade)
+
+  activities TaskActivity[]
 
   @@index([userId])
   @@index([goalId])
@@ -302,4 +305,31 @@ model AgentProposal {
   thread       ChatThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
 
   @@index([userId, threadId, createdAt])
+}
+
+
+model DayPlan {
+  id String @id @default(cuid())
+  userId String
+  date String
+  capacityMinutes Int @default(480)
+  priorities String @default("[]")
+  revision Int @default(1)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@unique([userId, date])
+}
+
+
+// Histórico observado apenas nas ações pessoais; não reconstrói eventos anteriores.
+model TaskActivity {
+  id String @id @default(cuid())
+  userId String
+  taskId String
+  kind String
+  fromDate String?
+  toDate String?
+  createdAt DateTime @default(now())
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@index([userId, taskId, createdAt])
 }

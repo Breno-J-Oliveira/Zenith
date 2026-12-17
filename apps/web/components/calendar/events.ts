@@ -1,5 +1,5 @@
 import type { Task } from '@zenith/shared';
-import { apiGet, apiPatch, apiPut } from '@/lib/api';
+import { apiGet, apiPatch, apiPost, apiPut } from '@/lib/api';
 
 export interface CalendarEvent {
   id: string;
@@ -52,4 +52,20 @@ export async function moveCalendarEvent(event: CalendarEvent, newStart: string, 
     eventId: event.id, type: 'task', newStart, newEnd,
   });
   return result.message;
+}
+
+
+export interface CalendarMovePreview {
+  revision: string;
+  event: CalendarEvent;
+  moved: Array<{ taskId: string; taskTitle: string; from: { date: string; time: string }; to: { date: string; time: string } }>;
+  message: string;
+}
+
+export function previewCalendarMove(event: CalendarEvent, newStart: string) {
+  return apiPost<CalendarMovePreview>('/calendar/reschedule/preview', { eventId: event.id, type: 'task', newStart });
+}
+
+export function confirmCalendarMove(event: CalendarEvent, newStart: string, revision: string) {
+  return apiPost<CalendarMovePreview>('/calendar/reschedule/confirm', { eventId: event.id, type: 'task', newStart, revision });
 }
