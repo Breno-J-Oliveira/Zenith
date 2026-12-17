@@ -231,7 +231,7 @@ A ordem atual de desenvolvimento está detalhada no plano de produto: Z-056 (seg
 
 Push autorizado novamente pelo responsável. O bloqueio de publicação das rodadas de auditoria anteriores deixa de valer para os commits aprovados por verificação nesta rodada. O piloto continua preservado.
 
-- **Z-049 parcial:** até três prioridades por data e por conta, persistentes, com bloqueio de sobrescrita por outra aba. Reordenação explícita das prioridades ainda não foi entregue.
+- **Z-049 implementado:** até três prioridades por data e por conta, persistentes, com bloqueio de sobrescrita por outra aba. O seletor de posição move a prioridade e desloca as demais antes de salvar.
 - **Z-051 parcial:** disponibilidade informada em minutos e união dos blocos pendentes de rotinas/compromissos, recortada ao dia civil. Tarefas sem estimativas ficam explicitamente fora da soma; estimar tarefas pessoais é a próxima extensão.
 - **Z-011 parcial:** prévia/confirmar cobre reagendamento de ocorrências da agenda. O scheduler de criação de compromisso e ferramentas de IA possuem seus contratos próprios e não devem ser apresentados como cobertos por essa prévia.
 - **Z-012/Z-072 parcial:** ações na revisão semanal implementadas. Histórico e evidência de uso continuam necessários para validar o produto.
@@ -246,4 +246,4 @@ Push autorizado novamente pelo responsável. O bloqueio de publicação das roda
 - **Regressão backend:** primeira execução de 100 casos teve 98 aprovados. A fixture de propostas não incluía TaskActivity; foi corrigida, e os quatro testes de propostas passaram na repetição, incluindo os dois que haviam falhado. A outra falha inicial foi o vencimento de uma transação no ambiente lento; a configuração de produção não foi afrouxada. A regressão final passou nos 100 testes do backend e na jornada Chromium em tela móvel simulada, incluindo planejamento, revisão, histórico, recorrência e confirmação de agenda com dados fictícios.
 - **Publicação:** o workflow passa a verificar também branches `fix/auditoria-*`. Integrar na main após fechar a verificação; dados do piloto continuam preservados.
 
-Próxima fila de produto: estimativas de tarefas pessoais no orçamento do dia; reordenação das três prioridades; seleção livre dos dias de rotina; aplicação de prévia à criação de compromissos; ampliar histórico para outros caminhos antes do fluxo completo Z-093. Coleta do piloto e celular físico seguem como validações com pessoas.
+Próxima fila de produto: estimativas de tarefas pessoais no orçamento do dia; seleção livre dos dias de rotina; aplicação de prévia à criação de compromissos; ampliar histórico para outros caminhos antes do fluxo completo Z-093. Coleta do piloto e celular físico seguem como validações com pessoas.

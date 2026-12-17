@@ -94,6 +94,9 @@ export class RoutinesService {
     }
   }
 
+  // Evita que gerações da mesma série ocupem o pool SQLite esperando pela mesma escrita.
+  private static readonly generationQueue = new Map<string, Promise<void>>();
+
   private async generateForRoutine(
     userId: string,
     routineId: string,
@@ -115,7 +118,20 @@ export class RoutinesService {
       const routine = await tx.routine.findUniqueOrThrow({ where: { id: routineId } });
       return this.generateOccurrences(tx, userId, this.toRoutine(routine), days, from);
     };
-    return transaction ? generate(transaction) : this.prisma.$transaction(generate);
+    // Uma transação externa já pode deter a trava de escrita. Nunca espere pela fila nela.
+    if (transaction) return generate(transaction);
+    const queue = RoutinesService.generationQueue;
+    const previous = queue.get(routineId);
+    let release!: () => void;
+    const current = new Promise<void>(resolve => { release = resolve; });
+    queue.set(routineId, current);
+    try {
+      await previous;
+      return await this.prisma.$transaction(generate);
+    } finally {
+      release();
+      if (queue.get(routineId) === current) queue.delete(routineId);
+    }
   }
 
   private async generateOccurrences(

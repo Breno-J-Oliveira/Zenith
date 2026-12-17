@@ -383,6 +383,10 @@ async function verify() {
     await dayPlanner.getByText('Prioridades de hoje (3/3)', { exact: true }).waitFor();
     assert.ok(await dayPlanner.locator('input[type="checkbox"]:not(:checked)').first().isDisabled(),
       'Uma quarta prioridade não deve ser selecionável.');
+    const firstChoice = priorityTasks[2];
+    const position = dayPlanner.getByRole('combobox', { name: 'Posição de ' + firstChoice.title, exact: true });
+    await position.selectOption('0');
+    const ordered = [firstChoice, priorityTasks[0], priorityTasks[1]];
     const dayPlanUrl = api + '/day-plan?date=' + civilToday;
     const [savedDayPlan] = await Promise.all([
       page.waitForResponse(response => response.url() === dayPlanUrl && response.request().method() === 'PUT'),
@@ -391,7 +395,7 @@ async function verify() {
     assert.equal(savedDayPlan.status(), 200);
     const savedPlan = await savedDayPlan.json();
     assert.equal(savedPlan.capacityMinutes, 60);
-    assert.deepEqual(savedPlan.priorities, priorityTasks.map(priority => priority.id));
+    assert.deepEqual(savedPlan.priorities, ordered.map(priority => priority.id));
     assert.equal(savedPlan.revision, 1);
     await dayPlanner.getByText('Plano do dia salvo.', { exact: true }).waitFor();
     await page.reload();
@@ -400,6 +404,8 @@ async function verify() {
     for (const priority of priorityTasks) {
       assert.ok(await dayPlanner.getByRole('checkbox', { name: priority.title, exact: true }).isChecked());
     }
+    assert.equal(await position.inputValue(), '0');
+    assert.deepEqual(await dayPlanner.getByRole('list', { name: 'Ordem das prioridades' }).locator('li span').allTextContents(), ordered.map(task => task.title));
     assert.deepEqual(await request(dayPlanUrl, { token: ownerToken }), savedPlan);
     assert.deepEqual(await request(dayPlanUrl, { token: visitorToken }), {
       date: civilToday, capacityMinutes: 480, priorities: [], revision: 0,

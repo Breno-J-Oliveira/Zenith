@@ -45,7 +45,7 @@ export function DayPlanner({ date, items, schedule, incomplete }: { date: string
     <h2 id="day-plan-heading" className="font-orbitron text-base font-bold">Planejar meu dia</h2>
     <p className="text-sm text-[var(--color-text-secondary)]">Escolha até três prioridades. Seu plano fica salvo na conta para esta data.</p>
     {incomplete && <p role="status" className="text-sm">A agenda está incompleta. Aguarde ou tente carregar novamente antes de planejar.</p>}
-    {plan && <form onSubmit={event => { event.preventDefault(); void save(); }} className="space-y-3">
+    {plan && <form onChangeCapture={() => setMessage('')} onSubmit={event => { event.preventDefault(); void save(); }} className="space-y-3">
       <label className="block text-sm">Tempo disponível hoje (minutos)
         <input className="input mt-1 w-full sm:max-w-48" type="number" min="0" max="1440" step="1" value={minutes}
           disabled={busy} onChange={event => setMinutes(event.target.value)} required />
@@ -63,6 +63,24 @@ export function DayPlanner({ date, items, schedule, incomplete }: { date: string
             onChange={event => setSelected(current => event.target.checked ? [...current.filter(id => ids.has(id)), item.sourceId] : current.filter(id => id !== item.sourceId))} />
           <span>{item.title}{item.done ? ' — concluída' : ''}</span>
         </label>)}
+        {priorities.length > 1 && <ol aria-label="Ordem das prioridades" className="space-y-1 border-t border-[var(--color-surface-2)] pt-2">
+          {priorities.map((id, index) => {
+            const title = candidates.find(item => item.sourceId === id)?.title;
+            return <li key={id} className="flex items-center gap-3 text-sm">
+              <select className="input min-h-11 w-20 shrink-0" aria-label={`Posição de ${title}`} value={index}
+                onChange={event => {
+                  const position = Number(event.target.value);
+                  const next = priorities.filter(value => value !== id);
+                  next.splice(position, 0, id);
+                  setSelected(next);
+                  setMessage(`${title} agora está na posição ${position + 1}. Salve o plano para confirmar.`);
+                }}>
+                {priorities.map((value, rank) => <option key={value} value={rank}>{rank + 1}ª</option>)}
+              </select>
+              <span className="min-w-0 break-words">{title}</span>
+            </li>;
+          })}
+        </ol>}
       </fieldset>
       <button type="submit" className="btn btn-primary min-h-11" disabled={busy || incomplete || !valid}>{busy ? 'Salvando plano…' : 'Salvar plano do dia'}</button>
     </form>}
