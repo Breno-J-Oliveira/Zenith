@@ -101,7 +101,7 @@ function CloseAccount() {
         setBusy(false);
       }
     }}>
-      <p>Esta ação permanente apaga tarefas, páginas, conversas e anexos do Zenith de {user?.email}. Exporte seus dados antes de continuar.</p>
+      <p>Esta ação permanente apaga tarefas, páginas, conversas e anexos do Zenith de {user?.email}. Exporte seus dados antes de continuar. A confirmação da senha encerra todas as sessões desta identidade no NexusAuth, inclusive em outros dispositivos.</p>
       <p>O acesso ao Zenith será bloqueado para esta identidade. Guardaremos um identificador em hash para impedir a recriação. A conta NexusAuth e backups anteriores permanecem.</p>
       <label className="block">Senha atual<input name="password" className="input w-full" type="password" autoComplete="current-password" required maxLength={128} disabled={busy} /></label>
       <label className="block">Digite EXCLUIR ZENITH<input name="confirmation" className="input w-full" required pattern="EXCLUIR ZENITH" autoComplete="off" disabled={busy} /></label>

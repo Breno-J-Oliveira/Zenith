@@ -1085,7 +1085,9 @@ async function verify() {
       token: visitorToken, body: { confirmation: 'EXCLUIR ZENITH', password: visitor.password }, expected: 201,
     });
     assert.deepEqual(closed, { closed: true, cleanupPending: false });
-    await request(api + '/auth/me', { token: visitorToken, expected: 403 });
+    await request(api + '/auth/me', { token: visitorToken, expected: 401 });
+    const renewedVisitor = await request(auth + '/auth/login', { body: visitor });
+    await request(api + '/auth/me', { token: renewedVisitor.accessToken, expected: 403 });
     const signedOutToken = (await context.cookies()).find(cookie => cookie.name === 'zenith_access')?.value;
     assert.ok(signedOutToken, 'O logout deve ser verificado com a sessão que estava ativa');
     // A rotação durante a jornada pode ter revogado o token inicial do proprietário.
