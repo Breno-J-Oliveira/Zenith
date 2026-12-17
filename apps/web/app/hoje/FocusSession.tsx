@@ -22,7 +22,7 @@ function Timer({ tasks, onComplete, storageKey }: Props & { storageKey: string }
   const [clock, setClock] = useState<FocusClock | null>(() => {
     try { return parseFocus(sessionStorage.getItem(storageKey)); } catch { return null; }
   });
-  const [now, setNow] = useState(Date.now);
+  const [now, setNow] = useState(() => Date.now());
   const task = pending.find(item => item.id === clock?.taskId);
   const selected = pending.find(item => item.id === id) ?? pending[0];
   const seconds = clock ? Math.ceil(remainingFocus(clock, now) / 1000) : 0;
