@@ -40,7 +40,6 @@ function Timer({ tasks, onComplete, storageKey }: Props & { storageKey: string }
   }, [ticking]);
 
   function save(next: FocusClock | null) {
-    setNow(Date.now());
     setClock(next);
     try {
       if (next) sessionStorage.setItem(storageKey, JSON.stringify(next));
@@ -60,7 +59,11 @@ function Timer({ tasks, onComplete, storageKey }: Props & { storageKey: string }
       <p role="status" className="text-sm">{!seconds ? 'Tempo encerrado. A tarefa continua pendente.' : ticking ? 'Foco em andamento.' : 'Foco pausado.'}</p>
       <div className="flex flex-wrap gap-2">
         {seconds > 0 && <button type="button" disabled={busy} className="btn btn-secondary min-h-11"
-          onClick={() => save(toggleFocus(clock, Date.now()))}>{ticking ? 'Pausar foco' : 'Retomar foco'}</button>}
+          onClick={event => {
+            const at = Math.round(performance.timeOrigin + event.timeStamp);
+            setNow(at);
+            save(toggleFocus(clock, at));
+          }}>{ticking ? 'Pausar foco' : 'Retomar foco'}</button>}
         <button type="button" className="btn btn-ghost min-h-11" disabled={busy} onClick={() => save(null)}>Encerrar foco</button>
         <button type="button" className="btn btn-primary min-h-11" disabled={busy} onClick={async () => {
           setBusy(true);
@@ -72,7 +75,9 @@ function Timer({ tasks, onComplete, storageKey }: Props & { storageKey: string }
     </> : <form className="flex flex-wrap items-end gap-3" onSubmit={event => {
       event.preventDefault();
       const durationMs = Number(minutes) * 60000;
-      save({ taskId: selected.id, durationMs, remainingMs: durationMs, until: Date.now() + durationMs });
+      const at = Math.round(performance.timeOrigin + event.timeStamp);
+      setNow(at);
+      save({ taskId: selected.id, durationMs, remainingMs: durationMs, until: at + durationMs });
     }}>
       <label className="min-w-0 flex-1 basis-56 text-sm">Tarefa para focar
         <select className="input block w-full min-h-11" value={selected.id} onChange={event => setId(event.target.value)}>
