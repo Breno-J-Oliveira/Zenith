@@ -1,3 +1,4 @@
+import { captureDateSuggestion } from '../../../../packages/shared/src/capture-date';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, readdir, rmdir, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -14,6 +15,17 @@ const secondUserId = 'test-account-b';
 const requestId = '584e9c1a-7838-4a45-8490-f39deab493dd';
 const day = '2028-02-29';
 const personal = { goalId: null, milestoneId: null, routineId: null };
+
+test('capture suggestions preserve the title and resolve civil dates at year and leap boundaries', () => {
+  const end = '2027-12-31';
+  assert.deepEqual(captureDateSuggestion('Pagar hoje', end), { title: 'Pagar', date: end });
+  assert.deepEqual(captureDateSuggestion('Pagar AMANHÃ', end), { title: 'Pagar', date: '2028-01-01' });
+  assert.deepEqual(captureDateSuggestion('Ler 1/2', end), { title: 'Ler', date: '2028-02-01' });
+  assert.equal(captureDateSuggestion('Ler 29/02', end)?.date, day);
+  for (const text of ['amanhã', 'Ler 31/04', 'Hoje às oito', 'Ler 12/12/2025', 'versão 3/20']) {
+    assert.equal(captureDateSuggestion(text, end), null);
+  }
+});
 
 function knownError(code: string) {
   return new Prisma.PrismaClientKnownRequestError(code, { code, clientVersion: Prisma.prismaVersion.client });

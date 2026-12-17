@@ -254,4 +254,10 @@ Push autorizado novamente pelo responsável. O bloqueio de publicação das roda
 - **Z-012 / Z-072** Histórico pessoal também acompanha edição genérica, cancelamento, alternância de conclusão e estimativas. Não registra textos e não cobre todos os caminhos da IA.
 - **Z-093** Exclusão local da conta Zenith em Configurações com senha e confirmação. A identidade compartilhada do NexusAuth e backups anteriores permanecem. Um hash do identificador impede recriação automática. Se a remoção de anexos falhar, a API tenta novamente na inicialização. Conta sem senha requer outro meio de reautenticação antes de oferecer esse fluxo.
 
+### Captura e planejamento semanal — 17/12/2026
+
+- **Z-043** Sugestão opcional ao terminar o título com hoje, amanhã ou dia/mês. A escolha permite editar a data antes do envio. Ignorar a sugestão mantém o texto integral na caixa. Datas já passadas no ano apontam para o próximo ano, sem normalizar datas impossíveis. A API recebe `plannedDate` opcional na captura idempotente.
+- **Z-046 parcial** Com duas ou mais tarefas na caixa, selecionar um lote para hoje, amanhã ou outra data. Cada tarefa tem confirmação própria e apenas as falhas ficam selecionadas para repetir. Arquivamento em lote continua pendente.
+- **Z-059** No calendário, abrir Próximos 7 dias para consultar hoje e os seis dias seguintes. A lista mostra os eventos cadastrados por data de início, sem gerar novas ocorrências.
+
 Pendências de validação incluem celular físico, uso diário e revisão da retenção dos backups antes de abrir a beta.

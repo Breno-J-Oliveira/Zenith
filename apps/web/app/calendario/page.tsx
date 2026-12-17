@@ -1,5 +1,6 @@
 'use client';
 
+import { UpcomingWeek } from './UpcomingWeek';
 import { CalendarView } from '../../components/calendar/CalendarView';
 import { EditCalendarEventDialog } from '../../components/calendar/EditCalendarEventDialog';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
@@ -215,6 +216,8 @@ export default function CalendarioPage() {
         </div>
 
         <p role="status" className={notice ? 'mb-4 rounded-md border border-[var(--border-default)] px-4 py-3' : 'sr-only'}>{notice}</p>
+
+        <UpcomingWeek today={today} revision={attempt} onSelectDate={selectDate} />
 
         {editing && (
           <EditCalendarEventDialog event={editing} onCancel={closeEdit} onSaved={message => {

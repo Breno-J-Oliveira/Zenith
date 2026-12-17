@@ -46,12 +46,16 @@ export class TasksService {
   }
 
   async capture(userId: string, body: unknown): Promise<Task> {
-    if (!isBody(body) || Object.keys(body).length !== 2 || typeof body.title !== 'string' ||
+    if (!isBody(body) || Object.keys(body).some(key => !['title', 'requestId', 'plannedDate'].includes(key)) || typeof body.title !== 'string' ||
         typeof body.requestId !== 'string' || body.requestId.length !== 36 ||
         !REQUEST_ID_PATTERN.test(body.requestId)) {
       throw new BadRequestException('Informe um título e um requestId UUID válido.');
     }
 
+    const date = body.plannedDate;
+    if (date !== undefined && !isCivilDate(date)) {
+      throw new BadRequestException('Informe uma data válida para o planejamento.');
+    }
     const title = body.title.trim();
     if (!title || title.length > MAX_TITLE_LENGTH) {
       throw new BadRequestException(`O título deve ter de 1 a ${MAX_TITLE_LENGTH} caracteres.`);
@@ -62,7 +66,7 @@ export class TasksService {
     const id = `capture_${createHash('sha256').update(key).digest('hex')}`;
 
     try {
-      const record = await this.prisma.task.create({ data: { id, userId, title } });
+      const record = await this.prisma.task.create({ data: { id, userId, title, ...(typeof date === 'string' && { date }) } });
       return this.toTask(record);
     } catch (error) {
       if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') throw error;

@@ -575,6 +575,16 @@ async function verify() {
 
     await page.reload();
     assert.equal((await request(api + '/tasks/' + task.id, { token: ownerToken })).date, tomorrowDate);
+    const weekButton = page.getByRole('button', { name: 'Próximos 7 dias', exact: true });
+    await weekButton.click();
+    const week = page.locator('#upcoming-week');
+    await week.locator('h3 time').nth(6).waitFor();
+    const dates = await week.locator('h3 time').evaluateAll(nodes => nodes.map(node => node.dateTime));
+    assert.deepEqual(dates, Array.from({ length: 7 }, (_, index) =>
+      new Date(Date.parse(civilToday + 'T12:00:00Z') + index * 86400000).toISOString().slice(0, 10)));
+    await week.getByText(title, { exact: true }).first().waitFor();
+    await weekButton.click();
+    assert.equal(await weekButton.getAttribute('aria-expanded'), 'false');
     await page.getByRole('button', { name: 'Grade', exact: true }).click();
     // O mês pode ocultar a ocorrência de hoje atrás de +mais quando há várias prioridades.
     // A visão diária seleciona a ocorrência pela data, sem depender da ordem dos nós do mês.
@@ -1085,6 +1095,46 @@ async function verify() {
     assert.equal(await historyPanel.count(), 0);
     assert.ok(await page.getByRole('button', { name: 'Ver histórico: ' + reviewTitle, exact: true }).evaluate(element => element === document.activeElement));
 
+
+    await capture.fill('Comprar material amanhã');
+    await page.getByRole('button', { name: /^Usar data sugerida/ }).click();
+    assert.equal(await capture.inputValue(), 'Comprar material');
+    const captureDate = page.getByLabel('Data planejada', { exact: true });
+    assert.equal(await captureDate.inputValue(), tomorrowDate);
+    await captureDate.fill(civilToday);
+    const [datedResponse] = await Promise.all([
+      page.waitForResponse(response => response.url() === captureUrl && response.request().method() === 'POST'),
+      page.getByRole('button', { name: 'Salvar com data', exact: true }).click(),
+    ]);
+    assert.equal((await datedResponse.json()).date, civilToday);
+    const batchTitle = 'Conferir orçamento hoje';
+    await capture.fill(batchTitle);
+    const [inboxResponse] = await Promise.all([
+      page.waitForResponse(response => response.url() === captureUrl && response.request().method() === 'POST'),
+      captureSave.click(),
+    ]);
+    const unplanned = await inboxResponse.json();
+    assert.equal(unplanned.title, batchTitle);
+    assert.ok(!unplanned.date);
+    await page.getByRole('button', { name: 'Selecionar tarefas', exact: true }).click();
+    for (const name of [batchTitle, reviewTitle]) {
+      await page.getByRole('checkbox', { name: 'Selecionar: ' + name, exact: true }).check();
+    }
+    const batchUrl = api + '/tasks/personal/' + unplanned.id;
+    let attempts = 0;
+    await page.route(batchUrl, route => {
+      if (route.request().method() === 'PATCH' && ++attempts === 1) return route.abort();
+      return route.continue();
+    });
+    await page.getByRole('button', { name: 'Planejar para amanhã', exact: true }).click();
+    await page.getByText(/Sem confirmação: 1/).waitFor();
+    await page.getByRole('button', { name: 'Tentar novamente só as falhas' }).click();
+    await page.getByText(/1 de 1 tarefa planejada/).waitFor();
+    assert.equal(attempts, 2);
+    await page.unroute(batchUrl);
+    for (const id of [unplanned.id, reviewTask.id]) {
+      assert.equal((await request(api + '/tasks/' + id, { token: ownerToken })).date, tomorrowDate);
+    }
 
     const closure = api + '/auth/close-account';
     await request(closure, { token: visitorToken, body: { confirmation: 'incompleta', password: visitor.password }, expected: 400 });

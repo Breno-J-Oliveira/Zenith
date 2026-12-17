@@ -121,6 +121,16 @@ test('returns at most the last fifty events in descending order', async () => {
   assert.equal(history[49].id, 'activity-15');
 });
 
+test('a confirmed capture date is atomic and a replay cannot reschedule it', async () => {
+  const data = { requestId: '48a3fc12-8dd8-46ea-815c-fdfcc0aa504a', title: 'Revisar' };
+  for (const invalid of [{ plannedDate: '2027-02-29' }, { plannedDate: null }, { date: '2027-01-01' }]) {
+    await assert.rejects(service.capture(owner, { ...data, ...invalid }), /válid/);
+  }
+  const planned = await service.capture(owner, { ...data, plannedDate: '2028-02-29' });
+  assert.equal(planned.date, '2028-02-29');
+  assert.deepEqual(await service.capture(owner, { ...data, plannedDate: '2028-03-01' }), planned);
+});
+
 test('estimates are bounded, removable, idempotent and isolated', async () => {
   const { id } = await create('estimate');
   for (const duration of [0, 1441, 1.5, '15']) {

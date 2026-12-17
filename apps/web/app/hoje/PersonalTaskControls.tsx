@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useId, useRef, useState } from 'react';
 import { apiPost } from '@/lib/api';
 import { addCivilDays, civilDateAnchor } from '../../../../packages/shared/src/civil-date';
+import { captureDateSuggestion } from '../../../../packages/shared/src/capture-date';
 import type { Task } from '../../../../packages/shared/src/types';
 
 const MAX_TITLE_LENGTH = 200;
@@ -29,18 +30,21 @@ function createRequestId(): string {
 }
 
 interface CaptureFormProps {
+  today: string;
   autoFocus: boolean;
   onSaved: (task: Task) => void;
 }
 
-export function CaptureForm({ autoFocus, onSaved }: CaptureFormProps) {
+export function CaptureForm({ today, autoFocus, onSaved }: CaptureFormProps) {
   const [title, setTitle] = useState('');
+  const [plannedDate, setPlannedDate] = useState('');
+  const suggestion = plannedDate ? null : captureDateSuggestion(title, today);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [invalidTitle, setInvalidTitle] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const inFlight = useRef(false);
-  const request = useRef<{ title: string; requestId: string } | null>(null);
+  const request = useRef<{ title: string; requestId: string; plannedDate?: string } | null>(null);
 
   useEffect(() => {
     if (autoFocus) input.current?.focus();
@@ -64,12 +68,13 @@ export function CaptureForm({ autoFocus, onSaved }: CaptureFormProps) {
     setInvalidTitle(false);
     try {
       // Se a resposta se perder, repetir o mesmo envio recupera a tarefa gravada.
-      if (request.current?.title !== trimmedTitle) {
-        request.current = { title: trimmedTitle, requestId: createRequestId() };
+      if (request.current?.title !== trimmedTitle || request.current.plannedDate !== (plannedDate || undefined)) {
+        request.current = { title: trimmedTitle, requestId: createRequestId(), ...(plannedDate && { plannedDate }) };
       }
       const task = await apiPost<Task>('/tasks/capture', request.current);
       request.current = null;
       setTitle('');
+      setPlannedDate('');
       onSaved(task);
     } catch {
       setError('Não foi possível confirmar a captura. Seu texto foi mantido. Tente novamente.');
@@ -103,9 +108,25 @@ export function CaptureForm({ autoFocus, onSaved }: CaptureFormProps) {
           }}
         />
         <button type="submit" className="btn btn-primary min-h-11 justify-center" disabled={saving}>
-          {saving ? 'Salvando…' : 'Salvar na caixa'}
+          {saving ? 'Salvando…' : plannedDate ? 'Salvar com data' : 'Salvar na caixa'}
         </button>
       </div>
+      {suggestion && <button type="button" className="btn btn-secondary min-h-11 text-sm"
+        disabled={saving} onClick={() => {
+          setTitle(suggestion.title);
+          setPlannedDate(suggestion.date);
+          setError('');
+          setInvalidTitle(false);
+          input.current?.focus();
+        }}>Usar data sugerida: {formatTaskDate(suggestion.date)} ({suggestion.date.slice(0, 4)})</button>}
+      {plannedDate && <div className="flex flex-wrap items-center gap-2">
+        <label className="text-sm">Data planejada
+          <input className="input min-h-11" type="date" value={plannedDate} disabled={saving}
+            onChange={event => setPlannedDate(event.target.value)} />
+        </label>
+        <button className="btn btn-ghost min-h-11" type="button" disabled={saving}
+          onClick={() => { setPlannedDate(''); input.current?.focus(); }}>Sem data</button>
+      </div>}
       {error && <p id="capture-error" role="alert" className="text-sm text-[var(--color-danger)]">{error}</p>}
     </form>
   );

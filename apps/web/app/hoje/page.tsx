@@ -5,6 +5,7 @@ import { useSearchParams } from 'next/navigation';
 import { addCivilDays, getCivilDate, getCivilTime, ZENITH_TIME_ZONE } from '../../../../packages/shared/src/civil-date';
 import type { Task } from '../../../../packages/shared/src/types';
 import { TaskHistory } from './TaskHistory';
+import { InboxBatch } from './InboxBatch';
 import { DayPlanner } from './DayPlanner';
 import { ShellLayout } from '../../components/layout/ShellLayout';
 import { EventBadge } from '../../components/calendar/EventBadge';
@@ -179,8 +180,8 @@ function HojePageContent() {
     setTasks((current) => withSavedTask(current, task));
   }
 
-  async function changeTask(task: Task, change: PersonalTaskChange) {
-    if (pending.current.has(task.id)) return;
+  async function changeTask(task: Task, change: PersonalTaskChange, batch = false) {
+    if (pending.current.has(task.id)) return false;
     pending.current.add(task.id);
     setPendingIds([...pending.current]);
     setActionErrors((errors) => ({ ...errors, [task.id]: undefined }));
@@ -190,6 +191,10 @@ function HojePageContent() {
       const wasOverdue = isOverdue(task, today);
       const saved = await apiPatch<Task>(`/tasks/personal/${encodeURIComponent(task.id)}`, change);
       savePersonalTask(saved);
+      if (batch) {
+        if (saved.date === today) setFilter('all');
+        return true;
+      }
       if (wasOverdue && overdueRemaining > 0) setRetry((value) => value + 1);
       if ('duration' in change) {
         setNotice(saved.duration ? 'Estimativa salva.' : 'Estimativa removida.');
@@ -210,6 +215,7 @@ function HojePageContent() {
         setNotice(saved.completed ? 'Tarefa concluída.' : 'Tarefa devolvida aos pendentes.');
       }
     } catch {
+      if (batch) return false;
       setActionErrors((errors) => ({
         ...errors,
         [task.id]: { message: 'Não foi possível confirmar a alteração. Tente novamente.', change },
@@ -357,10 +363,11 @@ function HojePageContent() {
         <section className="card p-4 sm:p-5 space-y-4" aria-labelledby="inbox-heading">
           <h2 id="inbox-heading" ref={inboxHeading} tabIndex={-1} className="font-orbitron text-base font-bold">Caixa de entrada</h2>
           <CaptureForm
+            today={today}
             autoFocus={searchParams.get('new') === 'true'}
             onSaved={(task) => {
               savePersonalTask(task);
-              setNotice('Tarefa salva na caixa de entrada.');
+              setNotice(task.date ? `Tarefa planejada para ${formatTaskDate(task.date)}.` : 'Tarefa salva na caixa de entrada.');
             }}
           />
           <p role="status" className="text-sm text-[var(--color-text-secondary)]">{notice}</p>
@@ -378,23 +385,22 @@ function HojePageContent() {
             <p className="text-sm text-[var(--color-text-dim)]">A caixa de entrada está vazia.</p>
           )}
 
-          {inbox.length > 0 && (
-            <ul className="divide-y divide-[var(--border-subtle)]">
-              {inbox.map((task) => (
-                <li key={task.id} className="space-y-2 py-3">
-                  <p className="font-medium break-words text-[var(--color-text)]">{task.title}</p>
-                  <PlanActions
-                    task={task}
-                    today={today}
-                    busy={pendingIds.includes(task.id)}
-                    onPlan={(item, date) => void changeTask(item, { date })}
-                  />
-                  <TaskHistory taskId={task.id} title={task.title} />
-                  {actionErrors[task.id] && <p role="alert" className="text-sm text-[var(--color-danger)]">{actionErrors[task.id]?.message}</p>}
-                </li>
-              ))}
-            </ul>
-          )}
+          <InboxBatch tasks={inbox} today={today} disabled={tasksLoading || tasksError || inbox.some(task => pendingIds.includes(task.id))}
+            plan={async (task, date) => !!(await changeTask(task, { date }, true))}>
+            {task => (
+              <>
+                <p className="font-medium break-words text-[var(--color-text)]">{task.title}</p>
+                <PlanActions
+                  task={task}
+                  today={today}
+                  busy={pendingIds.includes(task.id)}
+                  onPlan={(item, date) => void changeTask(item, { date })}
+                />
+                <TaskHistory taskId={task.id} title={task.title} />
+                {actionErrors[task.id] && <p role="alert" className="text-sm text-[var(--color-danger)]">{actionErrors[task.id]?.message}</p>}
+              </>
+            )}
+          </InboxBatch>
         </section>
 
         {overdue.length > 0 && (
