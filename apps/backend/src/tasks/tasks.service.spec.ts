@@ -75,7 +75,8 @@ test('tarefas pessoais separam atrasadas, caixa e próximas com limite e isolame
   try {
     const path = join(process.cwd(), 'prisma/migrations/20260709181125_init/migration.sql');
     const migration = await readFile(path, 'utf8');
-    for (const statement of migration.split(';').map(sql => sql.trim()).filter(Boolean)) {
+    const organization = await readFile(join(process.cwd(), 'prisma/migrations/20261217170000_daily_organization/migration.sql'), 'utf8');
+    for (const statement of (migration + '\n' + organization).split(';').map(sql => sql.trim()).filter(Boolean)) {
       await prisma.$executeRawUnsafe(statement);
     }
     await prisma.user.create({ data: { id: firstUserId, name: 'Conta fictícia', email: 'zenith-overdue@example.com' } });

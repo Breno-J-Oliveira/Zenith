@@ -105,10 +105,10 @@ export class NotificationsService {
    * Chamado pelo /notifications/auto-check (que pode ser invocado por cron).
    */
   async notifyTodaysRoutines(userId: string, instant = new Date()) {
-    const routines = await this.prisma.routine.findMany({
-      where: { userId, active: true },
-    });
     const date = getCivilDate(instant);
+    const routines = await this.prisma.routine.findMany({
+      where: { userId, OR: [{ active: true }, { resumeOn: { lte: date } }] },
+    });
     const { start, end } = getCivilDayBounds(instant);
     const notifications: ReturnType<NotificationsService['format']>[] = [];
     for (const routine of routines) {

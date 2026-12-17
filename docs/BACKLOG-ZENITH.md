@@ -261,3 +261,11 @@ Push autorizado novamente pelo responsável. O bloqueio de publicação das roda
 - **Z-059** No calendário, abrir Próximos 7 dias para consultar hoje e os seis dias seguintes. A lista mostra os eventos cadastrados por data de início, sem gerar novas ocorrências.
 
 Pendências de validação incluem celular físico, uso diário e revisão da retenção dos backups antes de abrir a beta.
+
+### Organização e execução — 17/12/2026
+
+- **Z-050** Prazo civil independente da data de execução. Reagendamento, arquivamento e restauração preservam o prazo.
+- **Z-047 / Z-046** Algum dia e arquivo recebem tarefas pessoais pendentes. O arquivo em lote mantém as falhas selecionadas. Restaurar devolve à caixa sem data. Arquivar não exclui e não conclui.
+- **Z-057** Retomada opcional em data futura de São Paulo. A pausa suspende geração automática e lembretes da série. Ocorrências já geradas permanecem, inclusive durante a pausa. Geração manual continua possível.
+- **Z-069** Foco associado a uma tarefa pessoal de hoje, com pausa e recarga na mesma aba. O relógio usa armazenamento de sessão por conta. O término não conclui a tarefa automaticamente. Histórico de sessões permanece pendente.
+- O JSON contempla prazo, destino e retomada. Versões antigas podem rejeitar esses campos. A migração adiciona colunas sem apagar registros. Para voltar à versão anterior, preserve o banco atualizado e restaure uma cópia do backup anterior em ambiente separado antes de decidir sobre a troca.

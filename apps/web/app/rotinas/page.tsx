@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { CalendarDays, Clock, Pencil, Plus, Repeat, Trash2 } from 'lucide-react';
 import type { Routine, Task } from '@zenith/shared';
-import { civilDateAnchor, getCivilDate } from '../../../../packages/shared/src/civil-date';
+import { addCivilDays, civilDateAnchor, getCivilDate } from '../../../../packages/shared/src/civil-date';
 import { ShellLayout } from '../../components/layout/ShellLayout';
 import { apiDelete, apiGet, apiPatch, apiPost } from '@/lib/api';
 
@@ -43,6 +43,7 @@ function RoutineContent() {
   const [draft, setDraft] = useState(initialDraft);
   const [formError, setFormError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [resumeDates, setResumeDates] = useState<Record<string, string>>({});
   const [actions, setActions] = useState<Record<string, string>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [generated, setGenerated] = useState<Record<string, number | undefined>>({});
@@ -260,9 +261,13 @@ function RoutineContent() {
                       </button>
                       <button type="button" className="btn btn-secondary min-h-11 disabled:opacity-50" disabled={busy}
                         onClick={() => void runAction(routine.id, 'Atualizando…', async () => {
-                          replaceRoutine(await apiPatch<Routine>(`/routines/${routine.id}`, { active: !routine.active }));
+                          const resumeOn = routine.active ? resumeDates[routine.id] : '';
+                          replaceRoutine(await apiPatch<Routine>(`/routines/${routine.id}`, {
+                            active: !routine.active, ...(resumeOn && { resumeOn }),
+                          }));
+                          setResumeDates(current => ({ ...current, [routine.id]: '' }));
                         }, 'Não foi possível alterar a situação da rotina.')}>
-                        {routine.active ? 'Pausar' : 'Retomar'}
+                        {!routine.active ? 'Retomar' : resumeDates[routine.id] ? 'Pausar até ' + resumeDates[routine.id].split('-').reverse().join('/') : 'Pausar'}
                       </button>
                       <button ref={editing === routine.id ? editButton : undefined} type="button" className="btn btn-ghost min-h-11 disabled:opacity-50" disabled={busy}
                         onClick={() => showForm(routine)}>
@@ -281,6 +286,21 @@ function RoutineContent() {
                         <Trash2 size={16} aria-hidden="true" /> Excluir
                       </button>
                     </div>
+                    {routine.active && <details className="mt-2 text-sm">
+                      <summary className="cursor-pointer py-2">Pausar com retomada automática</summary>
+                      <label>Retomar em
+                        <input type="date" min={addCivilDays(getCivilDate(), 1)} className="input ml-2 min-h-11"
+                          value={resumeDates[routine.id] ?? ''} disabled={busy}
+                          onChange={event => {
+                            const date = event.target.value;
+                            setResumeDates(current => ({ ...current, [routine.id]: date }));
+                          }} />
+                      </label>
+                      <p>Escolha uma data futura e clique em Pausar. As tarefas já geradas ficam na agenda.</p>
+                    </details>}
+                    {!routine.active && routine.resumeOn && <p className="mt-2 text-sm">
+                      Retomada automática em {routine.resumeOn.split('-').reverse().join('/')}.
+                    </p>}
                     {!routine.active && <p className="mt-2 text-sm text-[var(--color-text-secondary)]">As tarefas já geradas continuam na agenda.</p>}
                     {errors[routine.id] && <p role="alert" className="mt-2 text-sm">{errors[routine.id]}</p>}
                     {made !== undefined && (

@@ -7,7 +7,7 @@ import { apiGet } from '@/lib/api';
 
 interface HistoryEvent {
   id: string;
-  kind: 'estimated' | 'edited' | 'cancelled' | 'rescheduled' | 'completed' | 'reopened';
+  kind: 'deadline' | 'someday' | 'archived' | 'restored' | 'estimated' | 'edited' | 'cancelled' | 'rescheduled' | 'completed' | 'reopened';
   fromDate: string | null;
   toDate: string | null;
   createdAt: string;
@@ -31,6 +31,10 @@ function civilDay(date: string) {
 }
 
 function describe(event: HistoryEvent) {
+  if (event.kind === 'deadline') return 'Prazo de entrega alterado.';
+  if (event.kind === 'someday') return 'Movida para Algum dia.';
+  if (event.kind === 'archived') return 'Arquivada.';
+  if (event.kind === 'restored') return 'Restaurada na caixa de entrada.';
   if (event.kind === 'estimated') return 'Estimativa de tempo alterada.';
   if (event.kind === 'edited') return 'Título ou descrição alterados.';
   if (event.kind === 'cancelled') return 'Cancelada.';

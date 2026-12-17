@@ -71,6 +71,8 @@ model Task {
   description String?
   status      String   @default("ACTIVE")
   date        String?
+  deadline    String?
+  bucket      String   @default("inbox")
   completed   Boolean  @default(false)
   time        String?  // horário para tasks de rotina (ex: "14:00")
   duration    Int?     // duração em minutos para tasks de rotina
@@ -96,6 +98,7 @@ model Routine {
   time      String
   duration  Int      @default(60)
   active    Boolean  @default(true)
+  resumeOn  String?
   adaptable Boolean  @default(true)
   createdAt DateTime @default(now())
 

@@ -22,7 +22,7 @@ before(async () => {
   second = new PrismaService({ datasourceUrl });
   service = new TasksService(null, prisma);
   otherClient = new TasksService(null, second);
-  for (const name of ['20260709181125_init', '20261213000100_add_task_owner_fk']) {
+  for (const name of ['20260709181125_init', '20261213000100_add_task_owner_fk', '20261217170000_daily_organization']) {
     const sql = await readFile(join(process.cwd(), 'prisma/migrations', name, 'migration.sql'), 'utf8');
     await prisma.$transaction(async tx => {
       for (const statement of sql.split(';').map(part => part.trim()).filter(Boolean)) {
@@ -152,6 +152,26 @@ test('generic edit and toggle record personal changes without copying contents',
   const history = await service.personalHistory(owner, id);
   assert.deepEqual(history.map(e => e.kind).sort(), ['completed', 'edited', 'reopened', 'rescheduled']);
   assert.ok(!JSON.stringify(history).includes(edit.title));
+});
+
+test('deadline survives scheduling, someday, archive and restore with account isolation', async () => {
+  const { id } = await create('sorting');
+  const day = '2028-02-29';
+  const change = (body: unknown) => service.updatePersonal(owner, id, body);
+  await assert.rejects(change({ deadline: '2027-02-29' }));
+  await assert.rejects(change({ bucket: 'other' }));
+  await assert.rejects(service.updatePersonal(outsider, id, { bucket: 'archived' }), NotFoundException);
+  await change({ deadline: day });
+  assert.equal((await change({ date: '2028-02-25' })).deadline, day);
+  for (const bucket of ['someday', 'archived', 'inbox'] as const) {
+    await change({ bucket });
+    await change({ bucket });
+    const result = await service.findPersonal(owner, day);
+    assert.ok(result[bucket].some(t => t.id === id && !t.date && t.deadline === day));
+    assert.equal((await service.findAll(owner)).some(t => t.id === id), bucket === 'inbox');
+  }
+  assert.equal((await service.personalHistory(owner, id)).length, 5);
+  assert.equal((await change({ deadline: null })).deadline, undefined);
 });
 
 test('deleting a task or its owner cascades to its history', async () => {

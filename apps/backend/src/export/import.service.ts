@@ -216,7 +216,8 @@ export class ImportService {
 
       for (const routine of data.routines ?? []) {
         const { id, title, frequency, time, duration, active, adaptable, createdAt } = routine;
-        const fields = { title, frequency, time, duration, active, adaptable };
+        if (routine.resumeOn && active !== false) throw new JsonImportFailure('A retomada exige uma rotina pausada.');
+        const fields = { title, frequency, time, duration, active, adaptable, resumeOn: active ? null : routine.resumeOn };
         await tx.routine.upsert({
           where: { id, userId },
           update: fields,
@@ -228,7 +229,7 @@ export class ImportService {
       const storedTasks = await readByIds((data.tasks ?? []).map(task => task.id), ids =>
         tx.task.findMany({
           where: { id: { in: ids }, userId },
-          select: { id: true, goalId: true, status: true },
+          select: { id: true, goalId: true, status: true, bucket: true, date: true, routineId: true, milestoneId: true },
         }));
       const tasksById = new Map(storedTasks.map(task => [task.id, task]));
       for (const task of data.tasks ?? []) {
@@ -239,10 +240,16 @@ export class ImportService {
         const status = task.status ?? (task.completed === undefined ? undefined
           : stored?.status === 'CANCELLED' ? 'CANCELLED' : task.completed ? 'COMPLETED' : 'ACTIVE');
         const fields = {
-          title, description, date, time, duration, goalId, routineId,
+          title, description, date, time, duration, goalId, routineId, deadline: task.deadline, bucket: task.bucket,
           milestoneId: milestoneId === undefined && changedGoal ? null : milestoneId,
           status, completed: status === undefined ? undefined : status === 'COMPLETED',
         };
+        const bucket = task.bucket ?? stored?.bucket ?? 'inbox';
+        if (bucket !== 'inbox' && ((date === undefined ? stored?.date : date) ||
+            (goalId === undefined ? stored?.goalId : goalId) || (routineId === undefined ? stored?.routineId : routineId) ||
+            (milestoneId === undefined ? stored?.milestoneId : milestoneId) || (status ?? stored?.status ?? 'ACTIVE') !== 'ACTIVE')) {
+          throw new JsonImportFailure('Somente tarefas pessoais pendentes e sem data podem ficar em Algum dia ou no arquivo.');
+        }
         await tx.task.upsert({ where: { id, userId }, update: fields, create: { id, userId, ...fields } });
         increment('tasks');
       }

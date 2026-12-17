@@ -106,6 +106,8 @@ export interface Milestone {
 }
 
 export interface Task {
+  deadline?: string;
+  bucket?: 'inbox' | 'someday' | 'archived';
   id: string;
   goalId?: string;
   milestoneId?: string;
@@ -174,6 +176,7 @@ export interface UpdateTaskDTO {
 export type RoutineFrequency = 'daily' | 'weekdays' | 'weekly' | 'monthly' | `days:${string}`;
 
 export interface Routine {
+  resumeOn?: string;
   id: string;
   title: string;
   frequency: RoutineFrequency;
@@ -192,6 +195,7 @@ export interface CreateRoutineDTO {
 }
 
 export interface UpdateRoutineDTO {
+  resumeOn?: string;
   title?: string;
   frequency?: RoutineFrequency;
   time?: string;

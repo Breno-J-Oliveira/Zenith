@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException }
 import type { Prisma } from '@prisma/client';
 import { addCivilDays, getCivilDate } from '../../../../packages/shared/src/civil-date';
 import { PrismaService } from '../prisma.service';
+import { isCivilDate } from '../common/is-civil-date';
 import { occursOn } from './occurs-on';
 import {
   Routine, CreateRoutineDTO, UpdateRoutineDTO,
@@ -29,13 +30,10 @@ export class RoutinesService {
 
   async findAll(userId: string, filter?: { active?: boolean }): Promise<Routine[]> {
     const records = await this.prisma.routine.findMany({
-      where: {
-        userId,
-        ...(filter?.active !== undefined && { active: filter.active }),
-      },
+      where: { userId },
       orderBy: { createdAt: 'desc' },
     });
-    return records.map(r => this.toRoutine(r));
+    return records.map(r => this.toRoutine(r)).filter(r => filter?.active === undefined || r.active === filter.active);
   }
 
   async findOne(userId: string, id: string, tx: Prisma.TransactionClient = this.prisma): Promise<Routine> {
@@ -46,6 +44,9 @@ export class RoutinesService {
 
   async update(userId: string, id: string, dto: UpdateRoutineDTO, tx: Prisma.TransactionClient = this.prisma): Promise<Routine> {
     await this.findOne(userId, id, tx); // ownership
+    if (dto.resumeOn !== undefined && (dto.active !== false || !isCivilDate(dto.resumeOn) || dto.resumeOn <= getCivilDate())) {
+      throw new BadRequestException('Para programar a retomada, pause a rotina com uma data futura válida.');
+    }
     const record = await tx.routine.update({
       where: { id },
       data: {
@@ -53,7 +54,7 @@ export class RoutinesService {
         ...(dto.frequency !== undefined && { frequency: dto.frequency }),
         ...(dto.time !== undefined && { time: dto.time }),
         ...(dto.duration !== undefined && { duration: dto.duration }),
-        ...(dto.active !== undefined && { active: dto.active }),
+        ...(dto.active !== undefined && { active: dto.active, resumeOn: dto.resumeOn ?? null }),
         ...(dto.adaptable !== undefined && { adaptable: dto.adaptable }),
       },
     });
@@ -108,8 +109,8 @@ export class RoutinesService {
     const generate = async (tx: Prisma.TransactionClient) => {
       // SQLite serializa as escritas. Adquire a trava antes de ler a série e as tarefas.
       const { count } = await tx.routine.updateMany({
-        where: { id: routineId, userId, ...(activeOnly && { active: true }) },
-        data: { id: routineId },
+        where: { id: routineId, userId, ...(activeOnly && { OR: [{ active: true }, { resumeOn: { lte: from } }] }) },
+        data: { id: routineId, ...(activeOnly && { active: true, resumeOn: null }) },
       });
       if (!count) {
         if (activeOnly) return []; // A série pode ter sido pausada ou excluída.
@@ -236,7 +237,8 @@ export class RoutinesService {
       frequency: r.frequency as RoutineFrequency,
       time: r.time,
       duration: r.duration,
-      active: r.active,
+      active: r.active || (!!r.resumeOn && r.resumeOn <= getCivilDate()),
+      resumeOn: !r.active && r.resumeOn > getCivilDate() ? r.resumeOn : undefined,
       adaptable: r.adaptable,
       createdAt: r.createdAt.toISOString(),
     };

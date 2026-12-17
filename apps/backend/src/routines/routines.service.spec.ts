@@ -22,9 +22,12 @@ before(async () => {
   prisma = new PrismaService({ datasourceUrl: databaseUrl });
   otherPrisma = new PrismaService({ datasourceUrl: databaseUrl });
   service = new RoutinesService(prisma);
-  const migration = await readFile(join(process.cwd(), 'prisma/migrations/20260709181125_init/migration.sql'), 'utf8');
-  for (const statement of migration.split(';').map(sql => sql.trim()).filter(Boolean)) {
-    await prisma.$executeRawUnsafe(statement);
+  const migrations = await readdir(join(process.cwd(), 'prisma/migrations'), { withFileTypes: true });
+  for (const entry of migrations.filter(entry => entry.isDirectory()).sort((a, b) => a.name.localeCompare(b.name))) {
+    const migration = await readFile(join(process.cwd(), 'prisma/migrations', entry.name, 'migration.sql'), 'utf8');
+    for (const statement of migration.split(';').map(sql => sql.trim()).filter(Boolean)) {
+      await prisma.$executeRawUnsafe(statement);
+    }
   }
   await prisma.user.create({ data: { id: userId, name: 'Routine test', email: 'routine-test@example.test' } });
 });
@@ -240,4 +243,26 @@ test('custom days include Sunday, persist on edit and generate once per selected
   assert.deepEqual(await service.generateTasks(userId, routine.id, 14), []);
   await service.update(userId, routine.id, { frequency: 'days:1' });
   assert.equal((await service.findOne(userId, routine.id)).frequency, 'days:1');
+});
+
+test('timed pause respects civil dates, auto-resumes once and can be cancelled', async () => {
+  const id = 'pause-owner';
+  await prisma.user.create({ data: { id, name: 'Pause', email: 'pause@example.test' } });
+  const routine = await service.create(id, { title: 'Pausa', time: '10:00', frequency: 'daily' });
+  const today = getCivilDate();
+  const tomorrow = addCivilDays(today, 1);
+  for (const resumeOn of [today, '2099-02-30']) {
+    await assert.rejects(service.update(id, routine.id, { active: false, resumeOn }), BadRequestException);
+  }
+  await assert.rejects(service.update(id, routine.id, { active: true, resumeOn: tomorrow }), BadRequestException);
+  const paused = await service.update(id, routine.id, { active: false, resumeOn: tomorrow });
+  assert.equal(paused.resumeOn, tomorrow);
+  assert.equal((await service.ensureUpcoming(id)).created, 0);
+  await prisma.routine.update({ where: { id: routine.id }, data: { resumeOn: today } });
+  assert.equal((await service.findAll(id, { active: true })).length, 1);
+  assert.equal((await service.ensureUpcoming(id, 1)).created, 1);
+  assert.equal((await service.ensureUpcoming(id, 1)).created, 0);
+  assert.equal((await prisma.routine.findUniqueOrThrow({ where: { id: routine.id } })).resumeOn, null);
+  await service.update(id, routine.id, { active: false, resumeOn: tomorrow });
+  assert.equal((await service.update(id, routine.id, { active: true })).resumeOn, undefined);
 });

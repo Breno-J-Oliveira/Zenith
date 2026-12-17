@@ -78,6 +78,8 @@ export class TasksService {
 
   async findPersonal(userId: string, from: unknown): Promise<{
     inbox: Task[];
+    someday: Task[];
+    archived: Task[];
     upcoming: Task[];
     overdue: Task[];
     overdueTotal?: number;
@@ -104,12 +106,15 @@ export class TasksService {
 
     const inbox: Task[] = [];
     const upcoming: Task[] = [];
+    const someday: Task[] = [];
+    const archived: Task[] = [];
     for (const record of records) {
-      const list = record.date === null ? inbox : upcoming;
+      const list = record.date !== null ? upcoming : record.bucket === 'archived' ? archived :
+        record.bucket === 'someday' ? someday : inbox;
       list.push(this.toTask(record));
     }
     return {
-      inbox,
+      inbox, someday, archived,
       upcoming,
       overdue: overdueRecords.map(record => this.toTask(record)),
       ...(overdueTotal > MAX_OVERDUE_TASKS && { overdueTotal }),
@@ -118,12 +123,16 @@ export class TasksService {
 
   async updatePersonal(userId: string, id: string, body: unknown): Promise<Task> {
     if (!isBody(body) || Object.keys(body).length !== 1) {
-      throw new BadRequestException('Envie apenas a data, estimativa ou conclusão.');
+      throw new BadRequestException('Altere um campo de cada vez.');
     }
 
     let data: Prisma.TaskUpdateInput;
     if (body.date === null || isCivilDate(body.date)) {
-      data = { date: body.date };
+      data = { date: body.date, bucket: 'inbox' };
+    } else if (body.deadline === null || isCivilDate(body.deadline)) {
+      data = { deadline: body.deadline };
+    } else if (body.bucket === 'someday' || body.bucket === 'archived' || body.bucket === 'inbox') {
+      data = { bucket: body.bucket, date: null };
     } else if (body.duration === null || (typeof body.duration === 'number' && Number.isInteger(body.duration) && body.duration >= 1 && body.duration <= 1440)) {
       data = { duration: body.duration };
     } else if ('duration' in body) {
@@ -140,16 +149,22 @@ export class TasksService {
       const { count } = await tx.task.updateMany({ where, data: { id } });
       if (!count) throw new NotFoundException('Tarefa pessoal não encontrada.');
       const previous = await tx.task.findUniqueOrThrow({ where: { id } });
-      const dateChanged = 'date' in body && previous.date !== body.date;
+      const moved = 'bucket' in body && (previous.bucket !== body.bucket || previous.date !== null);
+      if (('bucket' in body || previous.bucket && previous.bucket !== 'inbox') && (previous.completed || previous.status !== 'ACTIVE' || 'completed' in body)) {
+        throw new BadRequestException('Restaure a tarefa pendente antes de alterar sua conclusão.');
+      }
+      const deadlineChanged = 'deadline' in body && previous.deadline !== body.deadline;
+      const dateChanged = 'date' in body && (previous.date !== body.date || !!previous.bucket && previous.bucket !== 'inbox');
       const completionChanged = 'completed' in body &&
         (previous.completed !== body.completed || previous.status !== (body.completed ? 'COMPLETED' : 'ACTIVE'));
       const estimated = 'duration' in body && previous.duration !== body.duration;
-      if (!estimated && !dateChanged && !completionChanged) return this.toTask(previous);
+      if (!moved && !deadlineChanged && !estimated && !dateChanged && !completionChanged) return this.toTask(previous);
       const record = await tx.task.update({ where, data });
       await tx.taskActivity.create({ data: {
         userId, taskId: id,
-        kind: estimated ? 'estimated' : dateChanged ? 'rescheduled' : body.completed ? 'completed' : 'reopened',
-        fromDate: previous.date, toDate: record.date,
+        kind: moved ? (record.bucket === 'inbox' ? 'restored' : record.bucket) :
+          deadlineChanged ? 'deadline' : estimated ? 'estimated' : dateChanged ? 'rescheduled' : body.completed ? 'completed' : 'reopened',
+        fromDate: deadlineChanged ? previous.deadline : previous.date, toDate: deadlineChanged ? record.deadline : record.date,
       } });
       return this.toTask(record);
     });
@@ -188,7 +203,7 @@ export class TasksService {
       },
       orderBy: { createdAt: 'desc' },
     });
-    return records.map(r => this.toTask(r));
+    return records.filter(r => !r.bucket || r.bucket === 'inbox').map(r => this.toTask(r));
   }
 
   async findOne(userId: string, id: string): Promise<Task> {
@@ -211,6 +226,7 @@ export class TasksService {
       const { count } = await tx.task.updateMany({ where, data: { id } });
       if (!count) throw new NotFoundException(`Task ${id} not found`);
       const task = await tx.task.findUniqueOrThrow({ where: { id } });
+      if (task.bucket && task.bucket !== 'inbox') throw new BadRequestException('Restaure a tarefa na caixa antes de editar.');
       if (!change && task.status === 'CANCELLED') return this.toTask(task);
       const dto: UpdateTaskDTO = change ?? { completed: task.status !== 'COMPLETED' };
       const status = dto.status ?? (dto.completed === undefined || task.status === 'CANCELLED'
@@ -246,6 +262,8 @@ export class TasksService {
       description: r.description || undefined,
       status: r.status as TaskStatus,
       date: r.date || undefined,
+      deadline: r.deadline ?? undefined,
+      bucket: r.bucket ?? 'inbox',
       duration: r.duration ?? undefined,
       completed: r.completed,
       createdAt: r.createdAt.toISOString(),

@@ -4,6 +4,8 @@ import { Suspense, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { addCivilDays, getCivilDate, getCivilTime, ZENITH_TIME_ZONE } from '../../../../packages/shared/src/civil-date';
 import type { Task } from '../../../../packages/shared/src/types';
+import { FocusSession } from './FocusSession';
+import { Deadline } from './Deadline';
 import { TaskHistory } from './TaskHistory';
 import { InboxBatch } from './InboxBatch';
 import { DayPlanner } from './DayPlanner';
@@ -34,13 +36,15 @@ interface Briefing {
 
 interface PersonalTasks {
   inbox: Task[];
+  someday: Task[];
+  archived: Task[];
   upcoming: Task[];
   overdue: Task[];
   overdueTotal?: number;
 }
 
 type Filter = 'all' | TodayItem['type'];
-type PersonalTaskChange = { duration: number | null } | { date: string | null } | { completed: boolean };
+type PersonalTaskChange = { deadline: string | null } | { bucket: 'inbox' | 'someday' | 'archived' } | { duration: number | null } | { date: string | null } | { completed: boolean };
 interface ActionError {
   message: string;
   change?: PersonalTaskChange;
@@ -138,9 +142,9 @@ function HojePageContent() {
     setTasksLoading(true);
     setTasksError(false);
     apiGet<PersonalTasks>('/tasks/personal', { params: { from: today }, signal: controller.signal })
-      .then(({ inbox, upcoming, overdue = [], overdueTotal }) => {
+      .then(({ inbox, upcoming, someday = [], archived = [], overdue = [], overdueTotal }) => {
         if (controller.signal.aborted) return;
-        let current = [...inbox, ...upcoming, ...overdue];
+        let current = [...inbox, ...upcoming, ...overdue, ...someday, ...archived];
         setOverdueRemaining(Math.max(0, (overdueTotal ?? overdue.length) - overdue.length));
         for (const task of savedDuringRead.values()) current = withSavedTask(current, task);
         setTasks(current);
@@ -196,7 +200,13 @@ function HojePageContent() {
         return true;
       }
       if (wasOverdue && overdueRemaining > 0) setRetry((value) => value + 1);
-      if ('duration' in change) {
+      if ('deadline' in change) {
+        setNotice(saved.deadline ? 'Prazo salvo.' : 'Prazo removido.');
+      } else if ('bucket' in change) {
+        setFocusTarget('inbox');
+        setNotice(change.bucket === 'inbox' ? 'Tarefa restaurada na caixa de entrada.' :
+          change.bucket === 'someday' ? 'Tarefa movida para Algum dia.' : 'Tarefa arquivada.');
+      } else if ('duration' in change) {
         setNotice(saved.duration ? 'Estimativa salva.' : 'Estimativa removida.');
       } else if ('date' in change) {
         if (!saved.date) {
@@ -214,12 +224,14 @@ function HojePageContent() {
         setFocusTarget(saved.completed && !wasOverdue ? 'completed' : 'today');
         setNotice(saved.completed ? 'Tarefa concluída.' : 'Tarefa devolvida aos pendentes.');
       }
+      return true;
     } catch {
       if (batch) return false;
       setActionErrors((errors) => ({
         ...errors,
         [task.id]: { message: 'Não foi possível confirmar a alteração. Tente novamente.', change },
       }));
+      return false;
     } finally {
       pending.current.delete(task.id);
       setPendingIds([...pending.current]);
@@ -255,7 +267,15 @@ function HojePageContent() {
     }
   }
 
-  const inbox = tasks.filter((task) => !task.date);
+  const inbox = tasks.filter(task => !task.date && (!task.bucket || task.bucket === 'inbox'));
+  const shelves = [
+    { label: 'Algum dia', entries: tasks.filter(task => task.bucket === 'someday') },
+    { label: 'Arquivadas', entries: tasks.filter(task => task.bucket === 'archived') },
+  ];
+  function deadlineControl(task: Task) {
+    return <Deadline task={task} today={today} busy={pendingIds.includes(task.id)}
+      onSave={deadline => changeTask(task, { deadline })} />;
+  }
   const upcoming = tasks
     .filter((task) => task.date && task.date > today)
     .sort((a, b) => a.date!.localeCompare(b.date!));
@@ -342,6 +362,7 @@ function HojePageContent() {
             </form>
           </details>
         )}
+        {item.personal && deadlineControl(item.personal)}
         {item.personal && <TaskHistory taskId={item.personal.id} title={item.personal.title} />}
         {error && <p role="alert" className="mt-2 text-sm text-[var(--color-danger)]">{error.message}</p>}
       </li>
@@ -386,6 +407,7 @@ function HojePageContent() {
           )}
 
           <InboxBatch tasks={inbox} today={today} disabled={tasksLoading || tasksError || inbox.some(task => pendingIds.includes(task.id))}
+            archive={task => changeTask(task, { bucket: 'archived' }, true)}
             plan={async (task, date) => !!(await changeTask(task, { date }, true))}>
             {task => (
               <>
@@ -396,11 +418,37 @@ function HojePageContent() {
                   busy={pendingIds.includes(task.id)}
                   onPlan={(item, date) => void changeTask(item, { date })}
                 />
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" className="btn btn-ghost min-h-11" disabled={pendingIds.includes(task.id)}
+                    aria-label={`Mover para Algum dia: ${task.title}`} onClick={() => void changeTask(task, { bucket: 'someday' })}>Algum dia</button>
+                  <button type="button" className="btn btn-ghost min-h-11" disabled={pendingIds.includes(task.id)}
+                    aria-label={`Arquivar: ${task.title}`} onClick={() => void changeTask(task, { bucket: 'archived' })}>Arquivar</button>
+                </div>
+                {deadlineControl(task)}
                 <TaskHistory taskId={task.id} title={task.title} />
                 {actionErrors[task.id] && <p role="alert" className="text-sm text-[var(--color-danger)]">{actionErrors[task.id]?.message}</p>}
               </>
             )}
           </InboxBatch>
+          {shelves.map(({ label, entries }) => entries.length > 0 && (
+            <details key={label} className="border-t border-[var(--border-subtle)]">
+              <summary className="cursor-pointer py-3 font-semibold">{label} ({entries.length})</summary>
+              <ul className="divide-y divide-[var(--border-subtle)]">
+                {entries.map(task => (
+                  <li key={task.id} className="space-y-2 py-3">
+                    <p className="break-words font-medium">{task.title}</p>
+                    {deadlineControl(task)}
+                    <button type="button" className="btn btn-secondary min-h-11" disabled={pendingIds.includes(task.id)}
+                      aria-label={`Restaurar na caixa: ${task.title}`} onClick={() => void changeTask(task, { bucket: 'inbox' })}>
+                      Restaurar na caixa
+                    </button>
+                    <TaskHistory taskId={task.id} title={task.title} />
+                    {actionErrors[task.id] && <p role="alert" className="text-sm text-[var(--color-danger)]">{actionErrors[task.id]?.message}</p>}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          ))}
         </section>
 
         {overdue.length > 0 && (
@@ -442,6 +490,7 @@ function HojePageContent() {
                         Devolver à caixa
                       </button>
                     </div>
+                    {deadlineControl(task)}
                     <TaskHistory taskId={task.id} title={task.title} />
                     {error && (
                       <div className="flex flex-wrap items-center gap-2">
@@ -466,6 +515,7 @@ function HojePageContent() {
           </section>
         )}
 
+        <FocusSession tasks={personalToday} onComplete={task => changeTask(task, { completed: true })} />
         <DayPlanner key={today} date={today} items={items} schedule={events} incomplete={loading || calendarError || tasksError} />
 
         <section aria-labelledby="today-agenda-heading" className="space-y-3">
@@ -543,6 +593,7 @@ function HojePageContent() {
                     busy={pendingIds.includes(task.id)}
                     onPlan={(item, date) => void changeTask(item, { date })}
                   />
+                  {deadlineControl(task)}
                   <TaskHistory taskId={task.id} title={task.title} />
                   {actionErrors[task.id] && <p role="alert" className="text-sm text-[var(--color-danger)]">{actionErrors[task.id]?.message}</p>}
                 </li>

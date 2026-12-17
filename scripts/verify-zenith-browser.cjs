@@ -422,12 +422,23 @@ async function verify() {
     const estimatedRow = page.getByRole('listitem').filter({
       has: page.getByLabel('Minutos para ' + firstChoice.title, { exact: true }),
     }).last();
-    await estimatedRow.locator('summary').click();
+    await estimatedRow.locator('summary').filter({ hasText: 'Estimar tempo' }).click();
     await estimatedRow.getByLabel('Minutos para ' + firstChoice.title, { exact: true }).fill('37');
     await estimatedRow.getByRole('button', { name: 'Salvar estimativa' }).click();
     await dayPlanner.getByText(/37 min estimados em tarefas pessoais/).waitFor();
     await page.reload();
     await dayPlanner.getByText(/37 min estimados em tarefas pessoais/).waitFor();
+
+    const focusSession = page.getByRole('region', { name: 'Sessão de foco' });
+    await focusSession.getByRole('combobox').selectOption(firstChoice.id);
+    await focusSession.getByRole('button', { name: 'Iniciar foco' }).click();
+    await focusSession.getByRole('button', { name: 'Pausar foco' }).click();
+    const pausedTime = await focusSession.getByRole('timer').innerText();
+    await page.reload();
+    assert.equal(await focusSession.getByRole('timer').innerText(), pausedTime);
+    await focusSession.getByRole('button', { name: 'Retomar foco' }).click();
+    await focusSession.getByRole('button', { name: 'Encerrar foco' }).click();
+    assert.equal((await request(api + '/tasks/' + firstChoice.id, { token: ownerToken })).completed, false);
 
     const generatedRoutineTitle = 'Rotina criada automaticamente';
     const dailyRoutine = await request(api + '/routines', {
@@ -1020,6 +1031,13 @@ async function verify() {
     assert.ok(!(await request(api + '/routines', { token: visitorToken })).some(record => record.id === weekdayRoutine.id));
 
     // Revisão semanal acionável: perder a resposta não deve inverter a conclusão.
+    await weekdayCard.getByText('Pausar com retomada automática', { exact: true }).click();
+    await weekdayCard.getByLabel('Retomar em').fill(tomorrowDate);
+    await weekdayCard.getByRole('button', { name: /^Pausar até/ }).click();
+    await weekdayCard.getByText(/^Retomada automática em/).waitFor();
+    await page.reload();
+    await weekdayCard.getByText(/^Retomada automática em/).waitFor();
+
     const reviewTitle = 'Decidir destino na revisão semanal';
     const reviewTask = await request(api + '/tasks/capture', {
       body: { title: reviewTitle, requestId: randomUUID() }, token: ownerToken, expected: 201,
@@ -1136,6 +1154,31 @@ async function verify() {
       assert.equal((await request(api + '/tasks/' + id, { token: ownerToken })).date, tomorrowDate);
     }
 
+    const shelfTasks = [];
+    for (const name of ['Conferir recibos', 'Estudar desenho']) {
+      shelfTasks.push(await request(captureUrl, { token: ownerToken, body: { title: name, requestId: randomUUID() }, expected: 201 }));
+    }
+    await page.reload();
+    const shelfTitle = shelfTasks[0].title;
+    await page.locator('summary[aria-label="Prazo: Conferir recibos"]').click();
+    await page.getByLabel('Prazo de entrega: ' + shelfTitle, { exact: true }).fill(tomorrowDate);
+    await page.getByRole('button', { name: 'Salvar prazo', exact: true }).click();
+    await page.getByText('Prazo salvo.', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Mover para Algum dia: ' + shelfTitle }).click();
+    await page.locator('summary').filter({ hasText: /^Algum dia / }).click();
+    await page.getByRole('button', { name: 'Restaurar na caixa: ' + shelfTitle }).click();
+    await page.getByRole('button', { name: 'Selecionar tarefas', exact: true }).click();
+    for (const record of shelfTasks) await page.getByRole('checkbox', { name: 'Selecionar: ' + record.title, exact: true }).check();
+    await page.getByRole('button', { name: 'Arquivar seleção' }).click();
+    await page.getByText('Arquivadas: 2 de 2.', { exact: true }).waitFor();
+    await page.reload();
+    await page.locator('summary').filter({ hasText: /^Arquivadas / }).click();
+    await page.getByRole('button', { name: 'Restaurar na caixa: ' + shelfTitle }).click();
+    await page.getByText('Tarefa restaurada na caixa de entrada.', { exact: true }).waitFor();
+    const restoredTaskFromArchive = await request(api + '/tasks/' + shelfTasks[0].id, { token: ownerToken });
+    assert.equal(restoredTaskFromArchive.deadline, tomorrowDate);
+    assert.equal(restoredTaskFromArchive.bucket, 'inbox');
+    assert.ok(!restoredTaskFromArchive.date);
     const closure = api + '/auth/close-account';
     await request(closure, { token: visitorToken, body: { confirmation: 'incompleta', password: visitor.password }, expected: 400 });
     await request(api + '/auth/me', { token: visitorToken });

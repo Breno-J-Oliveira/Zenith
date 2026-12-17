@@ -24,6 +24,7 @@ type Scalar = {
   duration: number;
   nullableDuration: number | null;
   boolean: boolean;
+  bucket: string;
   taskStatus: string;
   goalStatus: string;
   frequency: string;
@@ -50,12 +51,12 @@ const optionalFields = {
     deadline: 'nullableDate', milestones: 'milestones',
   },
   tasks: {
-    description: 'nullableString', date: 'nullableDate', completed: 'boolean', status: 'taskStatus',
+    bucket: 'bucket', deadline: 'nullableDate', description: 'nullableString', date: 'nullableDate', completed: 'boolean', status: 'taskStatus',
     goalId: 'nullableIdentifier', routineId: 'nullableIdentifier', milestoneId: 'nullableIdentifier',
     time: 'nullableTime', duration: 'nullableDuration',
   },
   routines: {
-    time: 'time', frequency: 'frequency', duration: 'duration', active: 'boolean',
+    resumeOn: 'nullableDate', time: 'time', frequency: 'frequency', duration: 'duration', active: 'boolean',
     adaptable: 'boolean', createdAt: 'instant',
   },
   appointments: { startTime: 'time', endTime: 'time' },
@@ -122,6 +123,7 @@ const fieldChecks: Record<ImportField, (value: unknown) => boolean> = {
   duration: isDuration,
   nullableDuration: value => value === null || isDuration(value),
   boolean: value => typeof value === 'boolean',
+  bucket: value => value === 'inbox' || value === 'someday' || value === 'archived',
   taskStatus: value => value === 'ACTIVE' || value === 'COMPLETED' || value === 'CANCELLED',
   goalStatus: value => value === 'ACTIVE' || value === 'COMPLETED' || value === 'PAUSED' || value === 'CANCELLED',
   frequency: value => typeof value === 'string' && routineFrequencyPattern.test(value),

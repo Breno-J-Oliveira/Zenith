@@ -44,6 +44,10 @@ export class UpdateRoutineBody extends RoutineSettings implements UpdateRoutineD
   active?: boolean;
 
   @ValidateIf((_, value) => value !== undefined)
+  @IsString()
+  resumeOn?: string;
+
+  @ValidateIf((_, value) => value !== undefined)
   @IsBoolean({ message: 'O estado adaptável deve ser verdadeiro ou falso.' })
   adaptable?: boolean;
 }

@@ -19,7 +19,8 @@ before(async () => {
   directory = await mkdtemp(join(tmpdir(), 'zenith-calendar-preview-'));
   prisma = new PrismaService({ datasourceUrl: 'file:' + join(directory, 'preview.sqlite').replace(/\\/g, '/') });
   const migration = await readFile(join(process.cwd(), 'prisma/migrations/20260709181125_init/migration.sql'), 'utf8');
-  for (const statement of migration.split(';').map(sql => sql.trim()).filter(Boolean)) await prisma.$executeRawUnsafe(statement);
+  const organization = await readFile(join(process.cwd(), 'prisma/migrations/20261217170000_daily_organization/migration.sql'), 'utf8');
+  for (const statement of (migration + '\n' + organization).split(';').map(sql => sql.trim()).filter(Boolean)) await prisma.$executeRawUnsafe(statement);
   await prisma.user.create({ data: { id: userId, email: 'calendar-preview@example.test', name: 'Ficticio' } });
   await prisma.routine.create({ data: { id: 'series', userId, title: 'Serie', time: '09:00', duration: 60 } });
   await prisma.task.createMany({ data: [

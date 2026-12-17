@@ -9,15 +9,16 @@ interface Props {
   tasks: Task[];
   today: string;
   disabled: boolean;
+  archive: (task: Task) => Promise<boolean>;
   plan: (task: Task, date: string) => Promise<boolean>;
   children: (task: Task) => ReactNode;
 }
 
-export function InboxBatch({ tasks, today, disabled, plan, children }: Props) {
+export function InboxBatch({ tasks, today, disabled, plan, archive, children }: Props) {
   const [selecting, setSelecting] = useState(false);
   const [ids, setIds] = useState<string[]>([]);
   const [date, setDate] = useState('');
-  const [retryDate, setRetryDate] = useState('');
+  const [retryTarget, setRetryTarget] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const running = useRef(false);
@@ -27,26 +28,29 @@ export function InboxBatch({ tasks, today, disabled, plan, children }: Props) {
 
   function select(next: string[]) {
     setIds(next);
-    setRetryDate('');
+    setRetryTarget('');
     setMessage('');
   }
 
   async function schedule(target: string) {
-    if (blocked || running.current || !target || target < today) return;
+    const archiving = target === 'archive';
+    if (blocked || running.current || !target || (!archiving && target < today)) return;
     running.current = true;
     setBusy(true);
-    setRetryDate('');
+    setRetryTarget('');
     const failed: string[] = [];
     try {
       // Cada confirmação atualiza a lista. Não disputar a escrita no SQLite.
       for (const [index, task] of selected.entries()) {
-        setMessage(`Planejando ${index + 1} de ${selected.length}…`);
-        if (!await plan(task, target)) failed.push(task.id);
+        setMessage(`${archiving ? 'Arquivando' : 'Planejando'} ${index + 1} de ${selected.length}…`);
+        if (!await (archiving ? archive(task) : plan(task, target))) failed.push(task.id);
       }
       setIds(failed);
-      const summary = `${selected.length - failed.length} de ${selected.length} ${selected.length === 1 ? 'tarefa planejada' : 'tarefas planejadas'} para ${formatTaskDate(target)}.`;
+      const summary = archiving
+        ? `Arquivadas: ${selected.length - failed.length} de ${selected.length}.`
+        : `${selected.length - failed.length} de ${selected.length} ${selected.length === 1 ? 'tarefa planejada' : 'tarefas planejadas'} para ${formatTaskDate(target)}.`;
       setMessage(failed.length ? `${summary} Sem confirmação: ${failed.length}. As falhas continuam selecionadas.` : summary);
-      setRetryDate(failed.length ? target : '');
+      setRetryTarget(failed.length ? target : '');
       setSelecting(failed.length > 0);
       requestAnimationFrame(() => result.current?.focus());
     } finally {
@@ -72,11 +76,12 @@ export function InboxBatch({ tasks, today, disabled, plan, children }: Props) {
             onChange={event => setDate(event.target.value)} />
         </label>
         <button className="btn btn-primary min-h-11" disabled={blocked || !date || date < today}>Aplicar data</button>
+        <button type="button" className="btn btn-ghost min-h-11" disabled={blocked} onClick={() => void schedule('archive')}>Arquivar seleção</button>
       </form>
     )}
     {(message || busy) && <p tabIndex={-1} role="status" ref={result} className="text-sm">{message}</p>}
-    {retryDate && retryDate >= today && (
-      <button type="button" disabled={blocked} className="btn btn-secondary min-h-11" onClick={() => void schedule(retryDate)}>
+    {(retryTarget === 'archive' || retryTarget >= today) && (
+      <button type="button" disabled={blocked} className="btn btn-secondary min-h-11" onClick={() => void schedule(retryTarget)}>
         Tentar novamente só as falhas
       </button>
     )}
