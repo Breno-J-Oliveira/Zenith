@@ -1086,10 +1086,10 @@ async function verify() {
     });
     assert.deepEqual(closed, { closed: true, cleanupPending: false });
     await request(api + '/auth/me', { token: visitorToken, expected: 403 });
-    await request(api + '/auth/me', { token: ownerToken });
-
     const signedOutToken = (await context.cookies()).find(cookie => cookie.name === 'zenith_access')?.value;
     assert.ok(signedOutToken, 'O logout deve ser verificado com a sessão que estava ativa');
+    // A rotação durante a jornada pode ter revogado o token inicial do proprietário.
+    await request(api + '/auth/me', { token: signedOutToken });
     await page.getByRole('button', { name: 'Menu da conta' }).click();
     await page.getByRole('button', { name: 'Sair', exact: true }).click();
     await page.waitForURL(url => url.pathname === '/login/');
