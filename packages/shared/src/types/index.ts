@@ -62,7 +62,7 @@ export interface EventPayload {
 
 export interface RoutinePayload {
   title: string;
-  frequency: 'daily' | 'weekdays' | 'weekly' | 'monthly';
+  frequency: RoutineFrequency;
   time: string;
   duration?: number;
 }
@@ -113,6 +113,7 @@ export interface Task {
   description?: string;
   status: TaskStatus;
   date?: string;
+  duration?: number;
   completed: boolean;
   createdAt: string;
 }
@@ -169,7 +170,8 @@ export interface UpdateTaskDTO {
   date?: string;
 }
 
-export type RoutineFrequency = 'daily' | 'weekdays' | 'weekly' | 'monthly';
+// days:135 = segunda, quarta e sexta. Índices UTC de 0 (domingo) a 6 (sábado).
+export type RoutineFrequency = 'daily' | 'weekdays' | 'weekly' | 'monthly' | `days:${string}`;
 
 export interface Routine {
   id: string;

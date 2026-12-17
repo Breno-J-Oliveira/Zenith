@@ -39,7 +39,7 @@ interface PersonalTasks {
 }
 
 type Filter = 'all' | TodayItem['type'];
-type PersonalTaskChange = { date: string | null } | { completed: boolean };
+type PersonalTaskChange = { duration: number | null } | { date: string | null } | { completed: boolean };
 interface ActionError {
   message: string;
   change?: PersonalTaskChange;
@@ -191,7 +191,9 @@ function HojePageContent() {
       const saved = await apiPatch<Task>(`/tasks/personal/${encodeURIComponent(task.id)}`, change);
       savePersonalTask(saved);
       if (wasOverdue && overdueRemaining > 0) setRetry((value) => value + 1);
-      if ('date' in change) {
+      if ('duration' in change) {
+        setNotice(saved.duration ? 'Estimativa salva.' : 'Estimativa removida.');
+      } else if ('date' in change) {
         if (!saved.date) {
           setFocusTarget('inbox');
           setNotice('Tarefa devolvida à caixa de entrada.');
@@ -317,6 +319,23 @@ function HojePageContent() {
             </button>
           )}
         </div>
+        {item.personal && !item.done && (
+          <details className="mt-2 text-sm">
+            <summary className="cursor-pointer py-2">{item.personal.duration ? `Estimativa: ${item.personal.duration} min` : 'Estimar tempo'}</summary>
+            <form className="flex flex-wrap items-center gap-2" onSubmit={event => {
+              event.preventDefault();
+              const value = new FormData(event.currentTarget).get('minutes');
+              if (item.personal && value) void changeTask(item.personal, { duration: Number(value) });
+            }}>
+              <input key={item.personal.duration ?? 'empty'} name="minutes" aria-label={`Minutos para ${item.title}`}
+                className="input w-28" type="number" min={1} max={1440} step={1} required
+                placeholder="Minutos" defaultValue={item.personal.duration} disabled={busy} />
+              <button className="btn btn-secondary min-h-11" disabled={busy}>Salvar estimativa</button>
+              {item.personal.duration && <button type="button" className="btn btn-ghost min-h-11" disabled={busy}
+                onClick={() => item.personal && void changeTask(item.personal, { duration: null })}>Remover estimativa</button>}
+            </form>
+          </details>
+        )}
         {item.personal && <TaskHistory taskId={item.personal.id} title={item.personal.title} />}
         {error && <p role="alert" className="mt-2 text-sm text-[var(--color-danger)]">{error.message}</p>}
       </li>

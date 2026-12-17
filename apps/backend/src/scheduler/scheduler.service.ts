@@ -1,3 +1,4 @@
+import { addCivilDays } from '../../../../packages/shared/src/civil-date';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { createHash } from 'node:crypto';
@@ -31,6 +32,38 @@ export class SchedulerService {
       throw new BadRequestException('O fim deve ser após o início no mesmo dia.');
     }
     return { title, date, startTime, endTime };
+  }
+
+  async previewManualAppointment(userId: string, dto: CreateAppointmentDTO) {
+    const { date, startTime, endTime } = this.appointmentFields(dto);
+    const previous = addCivilDays(date, -1);
+    const [appointments, routines] = await this.prisma.$transaction([
+      this.prisma.appointment.findMany({
+        where: { userId, date, startTime: { lt: endTime }, endTime: { gt: startTime } },
+        select: { id: true, title: true, startTime: true, endTime: true },
+      }),
+      this.prisma.task.findMany({
+        where: { userId, date: { in: [previous, date] }, routineId: { not: null }, status: { not: 'CANCELLED' } },
+        select: { id: true, title: true, date: true, time: true, duration: true },
+      }),
+    ]);
+    const start = this.conflictResolver.toMinutes(startTime);
+    const end = this.conflictResolver.toMinutes(endTime);
+    const conflicts = appointments.map(a => ({
+      key: 'appointment-' + a.id, title: a.title, start: a.startTime, end: a.endTime,
+    }));
+    for (const task of routines) {
+      const time = task.time || '00:00';
+      const from = this.conflictResolver.toMinutes(time) - (task.date === previous ? 1440 : 0);
+      const until = from + (task.duration || 60);
+      if (from >= end || until <= start) continue;
+      conflicts.push({
+        key: 'routine-' + task.id, title: task.title,
+        start: from < 0 ? '00:00' : time,
+        end: until >= 1440 ? '24:00' : this.conflictResolver.fromMinutes(until),
+      });
+    }
+    return conflicts.sort((a, b) => a.key.localeCompare(b.key));
   }
 
   async createManualAppointment(userId: string, dto: CreateAppointmentDTO & { requestId: string }): Promise<Appointment> {

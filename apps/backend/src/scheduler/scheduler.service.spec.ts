@@ -71,3 +71,36 @@ test('appointments reject impossible civil dates and malformed request IDs', asy
   await assert.rejects(service.createManualAppointment('account-a', { ...draft, requestId: 'invalid' }), BadRequestException);
   assert.equal(rows.size, 0);
 });
+
+test('manual preview reads only owner overlaps and clips overnight routines to the requested day', async () => {
+  const prisma = {
+    $transaction: (inputs: Promise<unknown>[]) => Promise.all(inputs),
+    appointment: {
+      findMany: async ({ where }: Prisma.AppointmentFindManyArgs) => {
+        assert.deepEqual(where, {
+          userId: 'owner', date: draft.date, startTime: { lt: draft.endTime }, endTime: { gt: draft.startTime },
+        });
+        return [{ id: 'a', title: 'Consulta', startTime: '08:45', endTime: '09:15' }];
+      },
+    },
+    task: {
+      findMany: async ({ where }: Prisma.TaskFindManyArgs) => {
+        assert.deepEqual(where, {
+          userId: 'owner', date: { in: ['2026-11-20', draft.date] },
+          routineId: { not: null }, status: { not: 'CANCELLED' },
+        });
+        return [
+          { date: '2026-11-20', id: 'b', time: '23:30', duration: 600, title: 'Plantão' },
+          { date: draft.date, id: 'c', time: '08:00', duration: 60, title: 'Antes' },
+          { date: draft.date, id: 'd', time: '10:00', duration: 30, title: 'Depois' },
+        ];
+      },
+    },
+  } as unknown as PrismaService;
+  const service = new SchedulerService({} as RoutinesService, new ConflictResolver(), prisma);
+  assert.deepEqual(await service.previewManualAppointment('owner', draft), [
+    { key: 'appointment-a', title: 'Consulta', start: '08:45', end: '09:15' },
+    { key: 'routine-b', title: 'Plantão', start: '00:00', end: '09:30' },
+  ]);
+  await assert.rejects(service.previewManualAppointment('owner', { ...draft, endTime: '08:00' }), BadRequestException);
+});

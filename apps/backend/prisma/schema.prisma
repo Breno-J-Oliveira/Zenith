@@ -333,3 +333,8 @@ model TaskActivity {
 
   @@index([userId, taskId, createdAt])
 }
+
+model ClosedAccount {
+  subjectHash String @id
+  cleanupPending Boolean @default(true)
+}

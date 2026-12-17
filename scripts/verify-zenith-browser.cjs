@@ -411,6 +411,16 @@ async function verify() {
       date: civilToday, capacityMinutes: 480, priorities: [], revision: 0,
     });
 
+    const estimatedRow = page.getByRole('listitem').filter({
+      has: page.getByLabel('Minutos para ' + firstChoice.title, { exact: true }),
+    }).last();
+    await estimatedRow.locator('summary').click();
+    await estimatedRow.getByLabel('Minutos para ' + firstChoice.title, { exact: true }).fill('37');
+    await estimatedRow.getByRole('button', { name: 'Salvar estimativa' }).click();
+    await dayPlanner.getByText(/37 min estimados em tarefas pessoais/).waitFor();
+    await page.reload();
+    await dayPlanner.getByText(/37 min estimados em tarefas pessoais/).waitFor();
+
     const generatedRoutineTitle = 'Rotina criada automaticamente';
     const dailyRoutine = await request(api + '/routines', {
       body: { title: generatedRoutineTitle, frequency: 'daily', time: '09:30', duration: 20 },
@@ -1067,6 +1077,16 @@ async function verify() {
     assert.equal(await historyPanel.count(), 0);
     assert.ok(await page.getByRole('button', { name: 'Ver histórico: ' + reviewTitle, exact: true }).evaluate(element => element === document.activeElement));
 
+
+    const closure = api + '/auth/close-account';
+    await request(closure, { token: visitorToken, body: { confirmation: 'incompleta', password: visitor.password }, expected: 400 });
+    await request(api + '/auth/me', { token: visitorToken });
+    const closed = await request(closure, {
+      token: visitorToken, body: { confirmation: 'EXCLUIR ZENITH', password: visitor.password }, expected: 201,
+    });
+    assert.deepEqual(closed, { closed: true, cleanupPending: false });
+    await request(api + '/auth/me', { token: visitorToken, expected: 403 });
+    await request(api + '/auth/me', { token: ownerToken });
 
     const signedOutToken = (await context.cookies()).find(cookie => cookie.name === 'zenith_access')?.value;
     assert.ok(signedOutToken, 'O logout deve ser verificado com a sessão que estava ativa');

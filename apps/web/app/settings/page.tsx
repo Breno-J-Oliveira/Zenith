@@ -1,5 +1,6 @@
 'use client';
 
+import { useAuth } from '../../components/auth/AuthProvider';
 import { useEffect, useRef, useState } from 'react';
 import { ShellLayout } from '../../components/layout/ShellLayout';
 import { ApiRequestError, apiGet, apiPost } from '../../lib/api';
@@ -73,6 +74,42 @@ const feedbackClasses: Record<ImportFeedback['kind'], string> = {
   warning: 'bg-[var(--color-surface-2)] text-[var(--color-warning)]',
   error: 'bg-[var(--color-danger-glow)] text-[var(--color-danger)]',
 };
+
+function CloseAccount() {
+  const { logout, user } = useAuth();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [closed, setClosed] = useState('');
+  if (closed) return <p role="status">{closed} <a href="/login/">Ir para o login</a></p>;
+  return <details className="card p-5">
+    <summary className="cursor-pointer font-semibold text-[var(--color-danger)]">Excluir conta do Zenith</summary>
+    <form className="mt-4 space-y-4" onSubmit={async event => {
+      event.preventDefault();
+      if (busy) return;
+      const form = event.currentTarget;
+      const body = Object.fromEntries(new FormData(form));
+      form.reset();
+      setBusy(true);
+      setError('');
+      try {
+        const result = await apiPost<{ cleanupPending: boolean }>('/auth/close-account', body);
+        setClosed(result.cleanupPending ? 'Conta excluída. Limpeza dos anexos pendente.' : 'Conta Zenith excluída.');
+        await logout();
+      } catch {
+        setError('Não foi possível confirmar a exclusão. Confira a senha e a conexão antes de tentar novamente.');
+      } finally {
+        setBusy(false);
+      }
+    }}>
+      <p>Esta ação permanente apaga tarefas, páginas, conversas e anexos do Zenith de {user?.email}. Exporte seus dados antes de continuar.</p>
+      <p>O acesso ao Zenith será bloqueado para esta identidade. Guardaremos um identificador em hash para impedir a recriação. A conta NexusAuth e backups anteriores permanecem.</p>
+      <label className="block">Senha atual<input name="password" className="input w-full" type="password" autoComplete="current-password" required maxLength={128} disabled={busy} /></label>
+      <label className="block">Digite EXCLUIR ZENITH<input name="confirmation" className="input w-full" required pattern="EXCLUIR ZENITH" autoComplete="off" disabled={busy} /></label>
+      {error && <p role="alert">{error}</p>}
+      <button type="submit" className="btn btn-secondary min-h-11" disabled={busy}>{busy ? 'Confirmando…' : 'Excluir permanentemente minha conta Zenith'}</button>
+    </form>
+  </details>;
+}
 
 export default function SettingsPage() {
   const [theme, setTheme] = useState('red');
@@ -675,6 +712,7 @@ export default function SettingsPage() {
             </div>
           </div>
         </div>
+        <CloseAccount />
       </div>
     </ShellLayout>
   );

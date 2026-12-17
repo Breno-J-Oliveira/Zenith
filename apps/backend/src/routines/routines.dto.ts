@@ -1,14 +1,14 @@
-import { IsBoolean, IsIn, IsInt, IsString, Length, Matches, Max, Min, ValidateIf } from 'class-validator';
+import { IsBoolean, IsInt, IsString, Length, Matches, Max, Min, ValidateIf } from 'class-validator';
 import type {
   CreateRoutineDTO, RoutineFrequency, UpdateRoutineDTO,
 } from '../../../../packages/shared/src/types';
 
-const frequencies = ['daily', 'weekdays', 'weekly', 'monthly'] as const;
+import { routineFrequencyPattern } from './occurs-on';
 const clockTime = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 
 class RoutineSettings {
   @ValidateIf((_, value) => value !== undefined)
-  @IsIn(frequencies, { message: 'Escolha a frequência diária, de segunda a sexta, semanal ou mensal.' })
+  @Matches(routineFrequencyPattern, { message: 'Escolha uma frequência válida ou selecione os dias da semana.' })
   frequency?: RoutineFrequency;
 
   @ValidateIf((_, value) => value !== undefined)

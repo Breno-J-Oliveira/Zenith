@@ -121,6 +121,29 @@ test('returns at most the last fifty events in descending order', async () => {
   assert.equal(history[49].id, 'activity-15');
 });
 
+test('estimates are bounded, removable, idempotent and isolated', async () => {
+  const { id } = await create('estimate');
+  for (const duration of [0, 1441, 1.5, '15']) {
+    await assert.rejects(service.updatePersonal(owner, id, { duration }), /1440/);
+  }
+  await assert.rejects(service.updatePersonal(outsider, id, { duration: 15 }), NotFoundException);
+  assert.equal((await service.updatePersonal(owner, id, { duration: 15 })).duration, 15);
+  await service.updatePersonal(owner, id, { duration: 15 });
+  assert.equal((await service.updatePersonal(owner, id, { duration: null })).duration, undefined);
+  assert.deepEqual((await service.personalHistory(owner, id)).map(e => e.kind), ['estimated', 'estimated']);
+});
+
+test('generic edit and toggle record personal changes without copying contents', async () => {
+  const { id } = await create('generic');
+  const edit = { title: 'fictional-private-title', date: '2026-12-17', completed: true };
+  await service.update(owner, id, edit);
+  await service.update(owner, id, edit);
+  await service.toggle(owner, id);
+  const history = await service.personalHistory(owner, id);
+  assert.deepEqual(history.map(e => e.kind).sort(), ['completed', 'edited', 'reopened', 'rescheduled']);
+  assert.ok(!JSON.stringify(history).includes(edit.title));
+});
+
 test('deleting a task or its owner cascades to its history', async () => {
   const task = await create('cascade-task');
   await service.updatePersonal(owner, task.id, { completed: true });

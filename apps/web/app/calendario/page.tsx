@@ -24,6 +24,8 @@ export default function CalendarioPage() {
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [attempt, setAttempt] = useState(0);
   const [form, setForm] = useState<{ id?: string; requestId: string; draft: CreateAppointmentDTO }>();
+  type Conflict = { key: string; title: string; start: string; end: string };
+  const [conflicts, setConflicts] = useState<Conflict[]>([]);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
   const [notice, setNotice] = useState('');
@@ -72,6 +74,7 @@ export default function CalendarioPage() {
   function openForm(event?: CalendarEvent) {
     setFormError('');
     setNotice('');
+    setConflicts([]);
     setForm({
       id: event?.sourceId, requestId: crypto.randomUUID(),
       draft: event ? {
@@ -92,6 +95,13 @@ export default function CalendarioPage() {
     setSaving(true);
     setFormError('');
     try {
+      if (!form.id) {
+        const preview = await apiPost<Conflict[]>('/appointments/manual/preview', draft);
+        if (preview.length && JSON.stringify(preview) !== JSON.stringify(conflicts)) {
+          setConflicts(preview);
+          return;
+        }
+      }
       const saved = form.id
         ? await apiPut<Appointment>(`/appointments/${form.id}`, draft)
         : await apiPost<Appointment>('/appointments/manual', { ...draft, requestId: form.requestId });
@@ -110,6 +120,7 @@ export default function CalendarioPage() {
   }
 
   function change(field: keyof CreateAppointmentDTO, value: string) {
+    setConflicts([]);
     setForm(current => current && { ...current, draft: { ...current.draft, [field]: value } });
   }
 
@@ -157,10 +168,19 @@ export default function CalendarioPage() {
                 </label>
               </div>
             </fieldset>
+            {conflicts.length > 0 && <div role="alert" className="space-y-2 text-sm">
+              <p className="font-semibold">Este horário coincide com outros itens da agenda.</p>
+              <ul className="list-disc pl-5">
+                {conflicts.map(item => <li className="break-words" key={item.key}>
+                  {item.start}–{item.end} · {item.title}
+                </li>)}
+              </ul>
+              <p>Altere o horário ou salve mesmo assim. Os outros itens vão manter seus horários.</p>
+            </div>}
             {formError && <p role="alert" className="text-sm text-[var(--color-text-secondary)]">{formError}</p>}
             <div className="flex flex-wrap gap-2">
               <button className="btn btn-primary min-h-11 disabled:opacity-50" type="submit" disabled={saving || !form.draft.title.trim()}>
-                {saving ? 'Salvando…' : 'Salvar compromisso'}
+                {saving ? 'Salvando…' : conflicts.length ? 'Salvar mesmo assim' : 'Salvar compromisso'}
               </button>
               <button className="btn btn-ghost min-h-11 disabled:opacity-50" type="button" disabled={saving}
                 onClick={() => { setForm(undefined); requestAnimationFrame(() => formTrigger.current?.focus()); }}>Cancelar</button>

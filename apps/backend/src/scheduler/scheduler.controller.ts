@@ -21,6 +21,11 @@ export class SchedulerController {
     return this.schedulerService.createAppointment(user.id, dto);
   }
 
+  @Post('manual/preview')
+  previewManual(@CurrentUser() user: ZenithUser, @Body() dto: AppointmentBody) {
+    return this.schedulerService.previewManualAppointment(user.id, dto);
+  }
+
   @Post('manual')
   createManual(
     @CurrentUser() user: ZenithUser,

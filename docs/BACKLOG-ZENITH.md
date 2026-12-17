@@ -246,4 +246,12 @@ Push autorizado novamente pelo responsável. O bloqueio de publicação das roda
 - **Regressão backend:** primeira execução de 100 casos teve 98 aprovados. A fixture de propostas não incluía TaskActivity; foi corrigida, e os quatro testes de propostas passaram na repetição, incluindo os dois que haviam falhado. A outra falha inicial foi o vencimento de uma transação no ambiente lento; a configuração de produção não foi afrouxada. A regressão final passou nos 100 testes do backend e na jornada Chromium em tela móvel simulada, incluindo planejamento, revisão, histórico, recorrência e confirmação de agenda com dados fictícios.
 - **Publicação:** o workflow passa a verificar também branches `fix/auditoria-*`. Integrar na main após fechar a verificação; dados do piloto continuam preservados.
 
-Próxima fila de produto: estimativas de tarefas pessoais no orçamento do dia; seleção livre dos dias de rotina; aplicação de prévia à criação de compromissos; ampliar histórico para outros caminhos antes do fluxo completo Z-093. Coleta do piloto e celular físico seguem como validações com pessoas.
+### Cinco prioridades de uso diário — 17/12/2026
+
+- **Z-051** Na lista de hoje, atribuir ou remover 1 a 1440 minutos por tarefa pessoal. Apenas pendentes entram no orçamento. A estimativa não reserva um horário.
+- **Z-056** Seleção de dias da semana na criação e edição. A frequência personalizada usa índices de 0 (domingo) a 6 (sábado) em ordem, como `days:135`. Versões antigas podem rejeitar esses arquivos JSON.
+- **Z-011** Prévia ao criar compromisso manual. Se houver sobreposição, ajustar ou confirmar. O aviso não impede uma alteração concorrente entre a consulta e a gravação.
+- **Z-012 / Z-072** Histórico pessoal também acompanha edição genérica, cancelamento, alternância de conclusão e estimativas. Não registra textos e não cobre todos os caminhos da IA.
+- **Z-093** Exclusão local da conta Zenith em Configurações com senha e confirmação. A identidade compartilhada do NexusAuth e backups anteriores permanecem. Um hash do identificador impede recriação automática. Se a remoção de anexos falhar, a API tenta novamente na inicialização. Conta sem senha requer outro meio de reautenticação antes de oferecer esse fluxo.
+
+Pendências de validação incluem celular físico, uso diário e revisão da retenção dos backups antes de abrir a beta.

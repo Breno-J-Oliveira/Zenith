@@ -112,3 +112,9 @@ test('JSON import preserves weekday recurrence', () => {
   const routines = [{ id: 'weekday', title: 'Trabalho', time: '08:00', frequency: 'weekdays' }];
   assert.deepEqual(planJsonImport(json({ routines })).data.routines, routines);
 });
+
+test('JSON preserves selected days and rejects empty, repeated, unordered or invalid day indices', () => {
+  const load = (frequency: string) => planJsonImport(json({ routines: [{ id: 'custom', title: 'Treino', time: '08:00', frequency }] }));
+  assert.equal(load('days:026').data.routines[0].frequency, 'days:026');
+  for (const invalid of ['days:', 'days:11', 'days:32', 'days:7', 'days:1,2']) assert.ok(load(invalid).errors.length, invalid);
+});

@@ -1,3 +1,5 @@
+import { AccountClosureService } from './account-closure.service';
+import { UploadsModule } from '../uploads/uploads.module';
 /**
  * AuthModule — Módulo global de autenticação do Zenith.
  *
@@ -24,8 +26,10 @@ import { NexusAuthGuard } from './auth.guard';
 
 @Global()
 @Module({
+  imports: [UploadsModule],
   controllers: [AuthController],
   providers: [
+    AccountClosureService,
     JwksService,
     UserSyncService,
     NexusAuthGuard,

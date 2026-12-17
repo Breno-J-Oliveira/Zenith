@@ -109,7 +109,12 @@ export class UploadsService {
   }
 
   async removeAccountFiles(userId: string): Promise<void> {
-    const directories = this.directoriesFor(userId);
+    return this.removeAccountFilesByHash(createHash('sha256').update(userId).digest('hex'));
+  }
+
+  async removeAccountFilesByHash(hash: string): Promise<void> {
+    if (!/^[a-f0-9]{64}$/.test(hash)) throw new Error('Identificador de armazenamento inválido.');
+    const directories = this.directoriesForHash(hash);
     await this.withAccountStorage(directories[0], async () => {
       for (const directory of directories) await fs.rm(directory, { recursive: true, force: true });
     });
@@ -117,6 +122,10 @@ export class UploadsService {
 
   private directoriesFor(userId: string): string[] {
     const owner = createHash('sha256').update(userId).digest('hex');
+    return this.directoriesForHash(owner);
+  }
+
+  private directoriesForHash(owner: string): string[] {
     const { primary, legacy } = this.storage;
     return legacy ? [join(primary, owner), join(legacy, owner)] : [join(primary, owner)];
   }

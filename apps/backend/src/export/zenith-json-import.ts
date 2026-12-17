@@ -1,3 +1,4 @@
+import { routineFrequencyPattern } from '../routines/occurs-on';
 import { isCivilDate } from '../common/is-civil-date';
 import { PAGE_EXPORT_VERSION, planPageImport, type PageImportPlan } from './zenith-page-transfer';
 
@@ -123,7 +124,7 @@ const fieldChecks: Record<ImportField, (value: unknown) => boolean> = {
   boolean: value => typeof value === 'boolean',
   taskStatus: value => value === 'ACTIVE' || value === 'COMPLETED' || value === 'CANCELLED',
   goalStatus: value => value === 'ACTIVE' || value === 'COMPLETED' || value === 'PAUSED' || value === 'CANCELLED',
-  frequency: value => value === 'daily' || value === 'weekdays' || value === 'weekly' || value === 'monthly',
+  frequency: value => typeof value === 'string' && routineFrequencyPattern.test(value),
   instant: isInstant,
   milestones: value => Array.isArray(value) && value.every(isMilestone),
 };

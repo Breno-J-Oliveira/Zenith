@@ -224,7 +224,13 @@ test('atualização e alternância persistem conclusão coerente e preservam o c
   };
   let writes = 0;
   const service = new TasksService(null, {
+    async $transaction(run: (tx: unknown) => unknown) { return run(this); },
+    taskActivity: { async create() {} },
     task: {
+      async updateMany({ where }: { where: { id: string; userId: string } }) {
+        return { count: Number(where.id === task.id && where.userId === firstUserId) };
+      },
+      async findUniqueOrThrow() { return { ...task }; },
       async findFirst({ where }: { where: { id: string; userId: string } }) {
         if (where.id !== task.id || where.userId !== firstUserId) return null;
         return task;

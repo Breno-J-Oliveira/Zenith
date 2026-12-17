@@ -1,3 +1,4 @@
+import { subjectHash } from './account-closure.service';
 /**
  * UserSyncService — Sincroniza o user do NexusAuth com o User do Zenith.
  *
@@ -13,7 +14,7 @@
  * A primeira chamada cria; as seguintes são no-op (upsert).
  */
 
-import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { ForbiddenException, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
 import { NexusJwtPayload } from './jwks.service';
 
@@ -36,18 +37,17 @@ export class UserSyncService implements OnModuleInit {
     const email = payload.email;
     const name = deriveName(payload);
 
-    const user = await this.prisma.user.upsert({
-      where: { id },
-      create: {
-        id,
-        email,
-        name,
-        theme: 'red',
-      },
-      update: {
-        // Atualiza o email se mudou (ex: user trocou de email no NexusAuth)
-        email,
-      },
+    const user = await this.prisma.$transaction(async tx => {
+      const synced = await tx.user.upsert({
+        where: { id },
+        create: { id, email, name, theme: 'red' },
+        update: { email },
+      });
+      // O upsert adquire a trava de escrita antes da consulta. O bloqueio reverte a criação.
+      if (await tx.closedAccount.findUnique({ where: { subjectHash: subjectHash(id) } })) {
+        throw new ForbiddenException('Conta Zenith encerrada.');
+      }
+      return synced;
     });
 
     return {

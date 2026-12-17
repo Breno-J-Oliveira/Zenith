@@ -114,12 +114,16 @@ export class TasksService {
 
   async updatePersonal(userId: string, id: string, body: unknown): Promise<Task> {
     if (!isBody(body) || Object.keys(body).length !== 1) {
-      throw new BadRequestException('Envie apenas a data ou o estado de conclusão.');
+      throw new BadRequestException('Envie apenas a data, estimativa ou conclusão.');
     }
 
     let data: Prisma.TaskUpdateInput;
     if (body.date === null || isCivilDate(body.date)) {
       data = { date: body.date };
+    } else if (body.duration === null || (typeof body.duration === 'number' && Number.isInteger(body.duration) && body.duration >= 1 && body.duration <= 1440)) {
+      data = { duration: body.duration };
+    } else if ('duration' in body) {
+      throw new BadRequestException('Informe entre 1 e 1440 minutos ou null.');
     } else if (typeof body.completed === 'boolean') {
       data = { completed: body.completed, status: body.completed ? 'COMPLETED' : 'ACTIVE' };
     } else {
@@ -135,11 +139,12 @@ export class TasksService {
       const dateChanged = 'date' in body && previous.date !== body.date;
       const completionChanged = 'completed' in body &&
         (previous.completed !== body.completed || previous.status !== (body.completed ? 'COMPLETED' : 'ACTIVE'));
-      if (!dateChanged && !completionChanged) return this.toTask(previous);
+      const estimated = 'duration' in body && previous.duration !== body.duration;
+      if (!estimated && !dateChanged && !completionChanged) return this.toTask(previous);
       const record = await tx.task.update({ where, data });
       await tx.taskActivity.create({ data: {
         userId, taskId: id,
-        kind: dateChanged ? 'rescheduled' : body.completed ? 'completed' : 'reopened',
+        kind: estimated ? 'estimated' : dateChanged ? 'rescheduled' : body.completed ? 'completed' : 'reopened',
         fromDate: previous.date, toDate: record.date,
       } });
       return this.toTask(record);
@@ -189,32 +194,38 @@ export class TasksService {
   }
 
   async update(userId: string, id: string, dto: UpdateTaskDTO): Promise<Task> {
-    const task = await this.findOne(userId, id);
-    let status = dto.status;
-    if (status === undefined && dto.completed !== undefined) {
-      status = task.status === 'CANCELLED' ? 'CANCELLED' : dto.completed ? 'COMPLETED' : 'ACTIVE';
-    }
-    const record = await this.prisma.task.update({
-      where: { id, userId },
-      data: {
-        ...(dto.title !== undefined && { title: dto.title }),
-        ...(dto.description !== undefined && { description: dto.description }),
-        ...(status !== undefined && { status, completed: status === 'COMPLETED' }),
-        ...(dto.date !== undefined && { date: dto.date }),
-      },
-    });
-    return this.toTask(record);
+    return this.editTask(userId, id, dto);
   }
 
   async toggle(userId: string, id: string): Promise<Task> {
-    const task = await this.findOne(userId, id);
-    if (task.status === 'CANCELLED') return task;
-    const status = task.status === 'COMPLETED' ? 'ACTIVE' : 'COMPLETED';
-    const record = await this.prisma.task.update({
-      where: { id, userId },
-      data: { status, completed: status === 'COMPLETED' },
+    return this.editTask(userId, id, null);
+  }
+
+  private async editTask(userId: string, id: string, change: UpdateTaskDTO | null): Promise<Task> {
+    return this.prisma.$transaction(async tx => {
+      const where = { id, userId };
+      const { count } = await tx.task.updateMany({ where, data: { id } });
+      if (!count) throw new NotFoundException(`Task ${id} not found`);
+      const task = await tx.task.findUniqueOrThrow({ where: { id } });
+      if (!change && task.status === 'CANCELLED') return this.toTask(task);
+      const dto: UpdateTaskDTO = change ?? { completed: task.status !== 'COMPLETED' };
+      const status = dto.status ?? (dto.completed === undefined || task.status === 'CANCELLED'
+        ? task.status : dto.completed ? 'COMPLETED' : 'ACTIVE');
+      const record = await tx.task.update({ where, data: {
+        title: dto.title, description: dto.description, date: dto.date,
+        status, completed: status === 'COMPLETED',
+      } });
+      if (!task.goalId && !task.routineId && !task.milestoneId) {
+        const kinds: string[] = [];
+        if (task.date !== record.date) kinds.push('rescheduled');
+        if (task.status !== record.status) kinds.push(status === 'CANCELLED' ? 'cancelled' : record.completed ? 'completed' : 'reopened');
+        if (task.title !== record.title || task.description !== record.description) kinds.push('edited');
+        for (const kind of kinds) {
+          await tx.taskActivity.create({ data: { taskId: id, userId, kind, fromDate: task.date, toDate: record.date } });
+        }
+      }
+      return this.toTask(record);
     });
-    return this.toTask(record);
   }
 
   async remove(userId: string, id: string): Promise<void> {
@@ -231,6 +242,7 @@ export class TasksService {
       description: r.description || undefined,
       status: r.status as TaskStatus,
       date: r.date || undefined,
+      duration: r.duration ?? undefined,
       completed: r.completed,
       createdAt: r.createdAt.toISOString(),
     };

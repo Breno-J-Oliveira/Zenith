@@ -1,3 +1,4 @@
+import { AccountClosureService } from './account-closure.service';
 /**
  * AuthController do Zenith — Endpoints auxiliares relacionados à auth.
  *
@@ -10,7 +11,7 @@
  */
 
 import {
-  Controller,
+  Controller, Body, Post,
   Get,
   UseGuards,
   Logger,
@@ -28,7 +29,13 @@ export { ZenithAuthClient } from './zenith-auth-client';
 export class AuthController {
   private readonly logger = new Logger(AuthController.name);
 
-  constructor(private readonly nexus: ZenithAuthClient) {}
+  constructor(private readonly nexus: ZenithAuthClient, private readonly closure: AccountClosureService) {}
+
+  @Post('close-account')
+  @UseGuards(NexusAuthGuard)
+  close(@CurrentUser() user: ZenithUser, @Body() body: { password?: unknown; confirmation?: unknown }) {
+    return this.closure.close(user, body);
+  }
 
   /**
    * GET /auth/me — dados do user Zenith (sincronizado a partir do JWT).

@@ -5,7 +5,7 @@ import { apiGet, apiPut } from '@/lib/api';
 import { reservedMinutesForDay } from '../../../../packages/shared/src/day-capacity';
 
 interface Plan { date: string; capacityMinutes: number; priorities: string[]; revision: number }
-interface Item { sourceId: string; title: string; type: string; done?: boolean; personal?: unknown; start?: string; end?: string }
+interface Item { sourceId: string; title: string; type: string; done?: boolean; personal?: { duration?: number }; start?: string; end?: string }
 
 export function DayPlanner({ date, items, schedule, incomplete }: { date: string; items: Item[]; schedule: Item[]; incomplete: boolean }) {
   const [plan, setPlan] = useState<Plan | null>(null);
@@ -28,7 +28,9 @@ export function DayPlanner({ date, items, schedule, incomplete }: { date: string
   const candidates = items.filter(item => item.type !== 'appointment');
   const ids = new Set(candidates.map(item => item.sourceId));
   const priorities = selected.filter(id => ids.has(id));
-  const reserved = reservedMinutesForDay(date, schedule);
+  const estimated = items.reduce((total, item) => total + (item.done ? 0 : item.personal?.duration ?? 0), 0);
+  const scheduled = reservedMinutesForDay(date, schedule);
+  const reserved = scheduled + estimated;
   const capacity = Number(minutes);
   const valid = minutes.trim() !== '' && Number.isInteger(capacity) && capacity >= 0 && capacity <= 1440;
   async function save() {
@@ -50,7 +52,7 @@ export function DayPlanner({ date, items, schedule, incomplete }: { date: string
         <input className="input mt-1 w-full sm:max-w-48" type="number" min="0" max="1440" step="1" value={minutes}
           disabled={busy} onChange={event => setMinutes(event.target.value)} required />
       </label>
-      <p className="text-sm" aria-live="polite">{reserved} min reservados em rotinas e compromissos pendentes.
+      <p className="text-sm" aria-live="polite">{scheduled} min reservados em rotinas e compromissos pendentes. {estimated} min estimados em tarefas pessoais.
         {valid && (reserved > capacity ? ` O plano excede a disponibilidade em ${reserved - capacity} min.` : ` Restam ${capacity - reserved} min para tarefas e pausas.`)}
       </p>
       <p className="text-xs text-[var(--color-text-dim)]">Horários sobrepostos contam uma vez. Tarefas sem estimativa ainda não entram nessa conta.</p>

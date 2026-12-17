@@ -231,3 +231,13 @@ test('weekday generation persists frequency and remains idempotent', async () =>
   await service.generateTasks(userId, routine.id, 14);
   assert.equal(await prisma.task.count({ where: { routineId: routine.id } }), 10);
 });
+
+test('custom days include Sunday, persist on edit and generate once per selected civil day', async () => {
+  const routine = await service.create(userId, { title: 'Treino', frequency: 'days:026', time: '09:00', duration: 30 });
+  const first = await service.generateTasks(userId, routine.id, 14);
+  assert.equal(first.length, 6);
+  assert.deepEqual(first.map(task => new Date(task.date! + 'T12:00:00Z').getUTCDay()).sort(), [0, 0, 2, 2, 6, 6]);
+  assert.deepEqual(await service.generateTasks(userId, routine.id, 14), []);
+  await service.update(userId, routine.id, { frequency: 'days:1' });
+  assert.equal((await service.findOne(userId, routine.id)).frequency, 'days:1');
+});

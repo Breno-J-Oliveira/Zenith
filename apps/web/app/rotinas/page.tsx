@@ -9,7 +9,9 @@ import { civilDateAnchor, getCivilDate } from '../../../../packages/shared/src/c
 import { ShellLayout } from '../../components/layout/ShellLayout';
 import { apiDelete, apiGet, apiPatch, apiPost } from '@/lib/api';
 
-const frequencyLabels: Record<Routine['frequency'], string> = {
+const dayNames = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+const frequencyLabels = {
+  'days:': 'Escolher dias da semana',
   daily: 'Diária',
   weekdays: 'Segunda a sexta',
   weekly: 'Semanal',
@@ -21,6 +23,9 @@ const weekdays = new Intl.DateTimeFormat('pt-BR', { weekday: 'long', timeZone: '
 function recurrence(routine: Routine) {
   if (routine.frequency === 'daily') return 'Todos os dias';
   if (routine.frequency === 'weekdays') return 'De segunda a sexta, inclusive feriados';
+  if (routine.frequency.startsWith('days:')) {
+    return dayNames.filter((_, index) => routine.frequency.includes(String(index))).join(', ');
+  }
   const anchor = civilDateAnchor(getCivilDate(new Date(routine.createdAt)));
   return routine.frequency === 'weekly'
     ? `Toda ${weekdays.format(anchor)}`
@@ -91,9 +96,13 @@ function RoutineContent() {
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (saving || loadState !== 'ready' || editing === null || !draft.title.trim()) return;
+    if (draft.frequency === 'days:') {
+      setFormError('Selecione pelo menos um dia da semana.');
+      return;
+    }
     const duration = Number(draft.duration);
-    if (!Number.isInteger(duration) || duration < 1 || duration > 1440) {
-      setFormError('Informe uma duração inteira entre 1 e 1440 minutos.');
+    if (!Number.isInteger(duration) || duration < 5 || duration > 1440) {
+      setFormError('Informe uma duração inteira entre 5 e 1440 minutos.');
       return;
     }
     setSaving(true);
@@ -141,7 +150,7 @@ function RoutineContent() {
           <div className="grid gap-3 sm:grid-cols-3">
             <label className="min-w-0 space-y-1">
               <span className="text-sm font-semibold">Frequência</span>
-              <select className="input w-full" value={draft.frequency}
+              <select className="input w-full" value={draft.frequency.startsWith('days:') ? 'days:' : draft.frequency}
                 onChange={event => setDraft(current => ({ ...current, frequency: event.target.value as Routine['frequency'] }))}>
                 {Object.entries(frequencyLabels).map(([value, label]) => <option value={value} key={value}>{label}</option>)}
               </select>
@@ -153,10 +162,31 @@ function RoutineContent() {
             </label>
             <label className="min-w-0 space-y-1">
               <span className="text-sm font-semibold">Duração em minutos</span>
-              <input type="number" className="input w-full" required min={1} max={1440} step={1} value={draft.duration}
+              <input type="number" className="input w-full" required min={5} max={1440} step={1} value={draft.duration}
                 onChange={event => setDraft(current => ({ ...current, duration: event.target.value }))} />
             </label>
           </div>
+          {draft.frequency.startsWith('days:') && (
+            <fieldset disabled={saving}>
+              <legend className="text-sm font-semibold">Repetir em pelo menos um dia</legend>
+              <div className="flex flex-wrap gap-2">
+                {dayNames.map((name, index) => (
+                  <label key={name} className="flex min-h-11 items-center gap-2 rounded-lg border border-[var(--color-surface-2)] px-3 text-sm">
+                    <input type="checkbox" checked={draft.frequency.includes(String(index))}
+                      onChange={event => {
+                        const selected = event.target.checked;
+                        setDraft(current => {
+                          const days = dayNames.map((_, i) => String(i)).filter(day =>
+                            day === String(index) ? selected : current.frequency.includes(day));
+                          return { ...current, frequency: `days:${days.join('')}` };
+                        });
+                      }} />
+                    {name}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          )}
           {!editing && (draft.frequency === 'weekly' || draft.frequency === 'monthly') && (
             <p className="text-sm text-[var(--color-text-secondary)]">
               {draft.frequency === 'weekly' ? 'A rotina se repete no dia da semana em que foi criada.' : 'A rotina se repete no dia do mês em que foi criada, nos meses com esse dia.'}
