@@ -37,6 +37,13 @@ export class UserSyncService implements OnModuleInit {
     const email = payload.email;
     const name = deriveName(payload);
 
+    // Leituras simultâneas da página Hoje não devem competir com a geração de rotinas
+    // pela trava de escrita do SQLite. O encerramento apaga o usuário na mesma transação.
+    const current = await this.prisma.user.findUnique({
+      where: { id }, select: { id: true, email: true, name: true, theme: true },
+    });
+    if (current && current.email === email) return current;
+
     const user = await this.prisma.$transaction(async tx => {
       const synced = await tx.user.upsert({
         where: { id },
