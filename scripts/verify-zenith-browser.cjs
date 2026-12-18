@@ -448,6 +448,10 @@ async function verify() {
     await focusSession.getByText('Sessão salva no histórico. A tarefa continua pendente.').waitFor();
     await focusSession.locator('summary').filter({ hasText: 'Histórico de foco' }).click();
     await focusSession.locator('ol strong').filter({ hasText: firstChoice.title }).first().waitFor();
+    await focusSession.getByLabel('Filtrar sessões por dia').fill('2001-01-01');
+    await focusSession.getByText('Nenhuma das últimas 30 sessões nesta data.').waitFor();
+    await focusSession.getByRole('button', { name: 'Limpar data' }).click();
+    await focusSession.getByText(/Tempo nas sessões exibidas/).waitFor();
     const stepHeader = page.locator('summary').filter({ hasText: 'Subtarefas' });
     const stepsForTask = page.getByLabel('Subtarefas: ' + firstChoice.title, { exact: true });
     await stepHeader.first().waitFor();

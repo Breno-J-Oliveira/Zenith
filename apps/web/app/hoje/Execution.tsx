@@ -59,11 +59,24 @@ export function TaskSteps({ task }: { task: Task }) {
 function Checklist({ task }: { task: Task }) {
   const { data, busy, save, status } = useRecord<List>('/execution/checklists/' + encodeURIComponent(task.id));
   const [text, setText] = useState('');
+  const [copyStatus, setCopyStatus] = useState('');
+  async function copySteps(items: Step[]) {
+    setCopyStatus('');
+    try {
+      await navigator.clipboard.writeText(items.map(item => item.title).join('\n'));
+      setCopyStatus('Lista copiada. Cole em outra tarefa para reutilizar as etapas sem as marcações.');
+    } catch {
+      setCopyStatus('O navegador não permitiu copiar. Verifique a permissão da área de transferência.');
+    }
+  }
   const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
   const invalid = lines.some(line => line.length > 200) || lines.length + (data?.items.length ?? 0) > 100;
   return <div className="space-y-2 pb-3">{status}
     {data && <>
       <p role="status">{data.items.filter(item => item.done).length} de {data.items.length} concluídas</p>
+      {data.items.length > 0 && <button type="button" className="btn btn-secondary min-h-11"
+        disabled={busy} onClick={() => void copySteps(data.items)}>Copiar lista de subtarefas</button>}
+      {copyStatus && <p aria-live="polite">{copyStatus}</p>}
       {data.items.map((item, index) => <div className="flex items-center gap-2" key={index}>
         <label className="flex min-h-11 min-w-0 flex-1 items-center gap-2">
           <input type="checkbox" disabled={busy} checked={item.done} onChange={() => void save({

@@ -18,6 +18,7 @@ function sessionId() {
 function History() {
   const [entries, setEntries] = useState<Entry[]>();
   const [failed, setFailed] = useState(false);
+  const [day, setDay] = useState('');
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
@@ -33,9 +34,17 @@ function History() {
     }}>Tentar novamente</button></div>;
   if (!entries) return <p role="status">Consultando sessões…</p>;
   if (!entries.length) return <p>Nenhuma sessão salva.</p>;
+  const date = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo' });
+  const visible = entries.filter(entry => !day || date.format(new Date(entry.createdAt)) === day);
+  const seconds = visible.reduce((sum, entry) => sum + entry.durationSeconds, 0);
   return <>
     <p>Até 30 sessões recentes. Excluir a tarefa remove as sessões associadas.</p>
-    <ol>{entries.map(entry => <li key={entry.id} className="break-words py-2">
+    <label>Filtrar sessões por dia (Brasília)
+      <input type="date" className="input min-h-11" value={day} onChange={event => setDay(event.target.value)} />
+    </label>
+    {day && <button type="button" className="btn btn-secondary min-h-11" onClick={() => setDay('')}>Limpar data</button>}
+    <p role="status">{visible.length ? `Tempo nas sessões exibidas: ${Math.floor(seconds / 60)} min ${seconds % 60} s` : 'Nenhuma das últimas 30 sessões nesta data.'}</p>
+    <ol>{visible.map(entry => <li key={entry.id} className="break-words py-2">
       <strong>{entry.task.title}</strong> · {Math.floor(entry.durationSeconds / 60)} min {entry.durationSeconds % 60} s
       <time className="block" dateTime={entry.createdAt}>{new Date(entry.createdAt).toLocaleString('pt-BR', {
         timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short',

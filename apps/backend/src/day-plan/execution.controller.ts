@@ -14,7 +14,7 @@ async function saveVersion(revision: number, create: () => Promise<unknown>, upd
   if (!Number.isSafeInteger(revision) || revision < 0) throw new BadRequestException('Versão inválida.');
   if (revision === 0) {
     try { await create(); } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') conflict();
+      if (error instanceof Prisma.PrismaClientKnownRequestError && ['P2002', 'P2014'].includes(error.code)) conflict();
       throw error;
     }
   } else if (!(await update()).count) conflict();
