@@ -103,6 +103,10 @@ test('parser proposes for the current account, without writing domain data or pr
     },
   };
   const prisma = {
+    task: { findMany: async ({ where }: { where: { userId: string } }) => {
+      assert.equal(where.userId, firstUser);
+      return [];
+    } },
     aILog: { create: async () => assert.fail('Parser must not store prompts') },
   };
   const ai = new AIService(goals as any, routines as any, { findAll: async () => [] } as any, prisma as any, proposals as any);
