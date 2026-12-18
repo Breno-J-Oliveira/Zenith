@@ -46,12 +46,16 @@ export class TasksService {
   }
 
   async capture(userId: string, body: unknown): Promise<Task> {
-    if (!isBody(body) || Object.keys(body).some(key => !['title', 'requestId', 'plannedDate'].includes(key)) || typeof body.title !== 'string' ||
+    if (!isBody(body) || Object.keys(body).some(key => !['title', 'requestId', 'plannedDate', 'description'].includes(key)) || typeof body.title !== 'string' ||
         typeof body.requestId !== 'string' || body.requestId.length !== 36 ||
         !REQUEST_ID_PATTERN.test(body.requestId)) {
       throw new BadRequestException('Informe um título e um requestId UUID válido.');
     }
 
+    if (body.description !== undefined && (typeof body.description !== 'string' || body.description.length > 2000)) {
+      throw new BadRequestException('A nota deve ter até 2000 caracteres.');
+    }
+    const description = typeof body.description === 'string' ? body.description.trim() : '';
     const date = body.plannedDate;
     if (date !== undefined && !isCivilDate(date)) {
       throw new BadRequestException('Informe uma data válida para o planejamento.');
@@ -66,7 +70,7 @@ export class TasksService {
     const id = `capture_${createHash('sha256').update(key).digest('hex')}`;
 
     try {
-      const record = await this.prisma.task.create({ data: { id, userId, title, ...(typeof date === 'string' && { date }) } });
+      const record = await this.prisma.task.create({ data: { id, userId, title, ...(description && { description }), ...(typeof date === 'string' && { date }) } });
       return this.toTask(record);
     } catch (error) {
       if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') throw error;

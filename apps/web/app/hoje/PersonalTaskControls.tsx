@@ -37,6 +37,7 @@ interface CaptureFormProps {
 
 export function CaptureForm({ today, autoFocus, onSaved }: CaptureFormProps) {
   const [title, setTitle] = useState('');
+  const [note, setNote] = useState('');
   const [plannedDate, setPlannedDate] = useState('');
   const suggestion = plannedDate ? null : captureDateSuggestion(title, today);
   const [saving, setSaving] = useState(false);
@@ -44,7 +45,7 @@ export function CaptureForm({ today, autoFocus, onSaved }: CaptureFormProps) {
   const [invalidTitle, setInvalidTitle] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const inFlight = useRef(false);
-  const request = useRef<{ title: string; requestId: string; plannedDate?: string } | null>(null);
+  const request = useRef<{ title: string; requestId: string; description?: string; plannedDate?: string } | null>(null);
 
   useEffect(() => {
     if (autoFocus) input.current?.focus();
@@ -62,18 +63,24 @@ export function CaptureForm({ today, autoFocus, onSaved }: CaptureFormProps) {
       return;
     }
 
+    const description = note.trim() || undefined;
+    if (description && description.length > 2000) {
+      setError('A nota deve ter até 2000 caracteres.');
+      return;
+    }
     inFlight.current = true;
     setSaving(true);
     setError('');
     setInvalidTitle(false);
     try {
       // Se a resposta se perder, repetir o mesmo envio recupera a tarefa gravada.
-      if (request.current?.title !== trimmedTitle || request.current.plannedDate !== (plannedDate || undefined)) {
-        request.current = { title: trimmedTitle, requestId: createRequestId(), ...(plannedDate && { plannedDate }) };
+      if (request.current?.title !== trimmedTitle || request.current.description !== description || request.current.plannedDate !== (plannedDate || undefined)) {
+        request.current = { title: trimmedTitle, requestId: createRequestId(), description, ...(plannedDate && { plannedDate }) };
       }
       const task = await apiPost<Task>('/tasks/capture', request.current);
       request.current = null;
       setTitle('');
+      setNote('');
       setPlannedDate('');
       onSaved(task);
     } catch {
@@ -113,6 +120,11 @@ export function CaptureForm({ today, autoFocus, onSaved }: CaptureFormProps) {
       </div>
       {suggestion && <button type="button" className="btn btn-secondary min-h-11 text-sm"
         disabled={saving} onClick={() => {
+          if (title.length > MAX_TITLE_LENGTH) {
+            setError('Reduza o título antes de usar a data sugerida.');
+            return;
+          }
+          setNote(current => [current, title.trim()].filter(Boolean).join('\n'));
           setTitle(suggestion.title);
           setPlannedDate(suggestion.date);
           setError('');
@@ -127,6 +139,15 @@ export function CaptureForm({ today, autoFocus, onSaved }: CaptureFormProps) {
         <button className="btn btn-ghost min-h-11" type="button" disabled={saving}
           onClick={() => { setPlannedDate(''); input.current?.focus(); }}>Sem data</button>
       </div>}
+      {(title || note) && <details key={plannedDate ? 'dated' : 'plain'} className="text-sm">
+        <summary className="cursor-pointer py-3">{note ? 'Ver ou editar nota' : 'Adicionar nota'}</summary>
+        <label className="block">Nota da tarefa
+          <textarea className="input mt-1 min-h-24 w-full" value={note} maxLength={2000} readOnly={saving}
+            onChange={event => { setNote(event.target.value); setError(''); }} />
+        </label>
+        <p className="text-xs">{note.length}/2000 caracteres</p>
+      </details>}
+      {plannedDate && note && <p className="text-xs">Confira a nota antes de salvar. Você pode editar ou remover o texto original.</p>}
       {error && <p id="capture-error" role="alert" className="text-sm text-[var(--color-danger)]">{error}</p>}
     </form>
   );

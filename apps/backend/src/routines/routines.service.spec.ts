@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, readdir, rmdir, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { after, before, test } from 'node:test';
 import { addCivilDays, getCivilDate } from '../../../../packages/shared/src/civil-date';
 import { PrismaService } from '../prisma.service';
@@ -131,6 +131,10 @@ test('gera sete dias para rotinas ativas da conta, sem duplicar em chamadas sequ
   assert.deepEqual(generated.map(task => task.routineId), Array(7).fill(active.id));
   assert.deepEqual(generated.map(task => task.date), Array.from({ length: 7 }, (_, i) => addCivilDays(getCivilDate(), i)));
   assert.equal(await prisma.task.count({ where: { routineId: { in: [inactive.id, otherAccount.id] } } }), 0);
+  await assert.rejects(parallel.generateTasks(ownerId, inactive.id, 1), ConflictException);
+  await assert.rejects(parallel.generateTasks(userId, inactive.id, 1), NotFoundException);
+  assert.equal(await prisma.task.count({ where: { routineId: inactive.id } }), 0);
+  await service.update(ownerId, inactive.id, { active: true });
   assert.equal((await parallel.generateTasks(ownerId, inactive.id, 1)).length, 1);
 });
 
@@ -257,6 +261,8 @@ test('timed pause respects civil dates, auto-resumes once and can be cancelled',
   await assert.rejects(service.update(id, routine.id, { active: true, resumeOn: tomorrow }), BadRequestException);
   const paused = await service.update(id, routine.id, { active: false, resumeOn: tomorrow });
   assert.equal(paused.resumeOn, tomorrow);
+  await assert.rejects(service.generateTasks(id, routine.id, 7), ConflictException);
+  assert.equal((await service.findOne(id, routine.id)).resumeOn, tomorrow);
   assert.equal((await service.ensureUpcoming(id)).created, 0);
   await prisma.routine.update({ where: { id: routine.id }, data: { resumeOn: today } });
   assert.equal((await service.findAll(id, { active: true })).length, 1);

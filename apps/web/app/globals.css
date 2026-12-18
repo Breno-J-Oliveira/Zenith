@@ -5,6 +5,9 @@
 
   /* ─── Paleta primária (tema padrão "red") ─── */
   --color-primary: #FF2B51;
+  --action-fill: #D31B42;
+  --action-hover: #B91639;
+  --danger-fill: #C51D05;
   --color-primary-alt: #F5002C;
   --color-primary-light: #FF5C79;
   --color-primary-glow: rgba(255, 43, 81, 0.4);
@@ -34,7 +37,7 @@
   /* ─── Semânticas ─── */
   --color-success: #2FC63E;
   --color-success-glow: rgba(47, 198, 62, 0.3);
-  --color-danger: #D11D00;
+  --color-danger: #FF7565;
   --color-danger-glow: rgba(209, 29, 0, 0.3);
   --color-warning: #FF9500;
   --color-warning-glow: rgba(255, 149, 0, 0.3);
@@ -82,6 +85,8 @@
    ═══════════════════════════════════════════════════════════════ */
 
 [data-theme="violet"] {
+  --action-fill: #6C4CFF;
+  --action-hover: #5137CC;
   --color-primary: var(--color-violet);
   --color-primary-alt: var(--color-violet-dark);
   --color-primary-light: var(--color-violet-light);
@@ -92,6 +97,8 @@
 }
 
 [data-theme="green"] {
+  --action-fill: #067431;
+  --action-hover: #005F22;
   --color-primary: var(--color-green);
   --color-primary-alt: var(--color-green-dark);
   --color-primary-light: var(--color-green-light);
@@ -111,6 +118,7 @@
    ═══════════════════════════════════════════════════════════════ */
 
 [data-theme="light"] {
+  --color-danger: #AC1C0B;
   /* Superfícies claras (invertidas do dark) */
   --color-bg: #FAFAFA;
   --color-surface-1: #FFFFFF;
@@ -311,13 +319,18 @@ body {
   outline: none;
 }
 
+.btn:focus-visible {
+  outline: 2px solid var(--color-text);
+  outline-offset: 3px;
+}
+
 .btn-primary {
-  background: var(--color-primary);
+  background: var(--action-fill);
   color: white;
 }
 
 .btn-primary:hover {
-  background: var(--color-primary-alt);
+  background: var(--action-hover);
   box-shadow: var(--glow-sm);
 }
 
@@ -343,11 +356,11 @@ body {
 }
 
 .btn-danger {
-  background: var(--color-danger);
+  background: var(--danger-fill);
   color: white;
 }
 .btn-danger:hover {
-  background: rgba(209, 29, 0, 0.85);
+  background: #AE1B06;
   box-shadow: 0 0 8px var(--color-danger-glow);
 }
 
@@ -381,7 +394,7 @@ body {
 }
 
 .input::placeholder {
-  color: var(--color-text-muted);
+  color: var(--color-text-dim);
 }
 
 /* ═══════════════════════════════════════════════════════════════
@@ -528,7 +541,7 @@ body {
     --muted-foreground: var(--color-text-dim);
     --accent: var(--color-surface-2);
     --accent-foreground: var(--color-text);
-    --destructive: var(--color-danger);
+    --destructive: var(--danger-fill);
     --border: var(--border-default);
     --input: var(--color-surface-2);
     --ring: var(--color-primary);

@@ -103,17 +103,19 @@ export class RoutinesService {
     routineId: string,
     days: number,
     from: string,
-    activeOnly: boolean,
+    automatic: boolean,
     transaction?: Prisma.TransactionClient,
   ): Promise<Task[]> {
     const generate = async (tx: Prisma.TransactionClient) => {
       // SQLite serializa as escritas. Adquire a trava antes de ler a série e as tarefas.
       const { count } = await tx.routine.updateMany({
-        where: { id: routineId, userId, ...(activeOnly && { OR: [{ active: true }, { resumeOn: { lte: from } }] }) },
-        data: { id: routineId, ...(activeOnly && { active: true, resumeOn: null }) },
+        where: { id: routineId, userId, OR: [{ active: true }, { resumeOn: { lte: from } }] },
+        data: { active: true, resumeOn: null },
       });
       if (!count) {
-        if (activeOnly) return []; // A série pode ter sido pausada ou excluída.
+        if (automatic) return []; // A série pode ter sido pausada ou excluída.
+        const owned = await tx.routine.findFirst({ where: { id: routineId, userId }, select: { id: true } });
+        if (owned) throw new ConflictException('Retome a rotina antes de gerar novas tarefas.');
         throw new NotFoundException(`Routine ${routineId} not found`);
       }
       const routine = await tx.routine.findUniqueOrThrow({ where: { id: routineId } });

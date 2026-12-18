@@ -54,7 +54,9 @@ def counts(database):
     return tuple(database.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0] for table in tables)
 
 with sqlite3.connect(source_path.as_uri() + '?mode=ro', uri=True) as source:
+    source.execute('BEGIN')
     original = counts(source)
+    content = list(source.iterdump())
     with sqlite3.connect(restored_path) as snapshot:
         source.backup(snapshot)
 with sqlite3.connect(restored_path.as_uri() + '?mode=ro', uri=True) as restored:
@@ -62,6 +64,7 @@ with sqlite3.connect(restored_path.as_uri() + '?mode=ro', uri=True) as restored:
     assert restored.execute('PRAGMA foreign_key_check').fetchall() == []
     assert all(original[:3])
     assert counts(restored) == original
+    assert list(restored.iterdump()) == content, 'Conteúdo restaurado difere do snapshot SQLite'
 print('SQLite fictício restaurado com integridade e vínculos verificados.')
 PY
 

@@ -138,7 +138,10 @@ export function Header() {
                     >
                       <Settings size={16} aria-hidden="true" /> Configurações
                     </Link>
-                    <button
+                    <p id="logout-scope" className="px-3 py-2 text-xs text-[var(--color-text-secondary)]">
+                      Sair encerra as sessões desta conta em todos os dispositivos.
+                    </p>
+                    <button aria-describedby="logout-scope"
                       onClick={async () => {
                         setUserMenuOpen(false);
                         await logout();

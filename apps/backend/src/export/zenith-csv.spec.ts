@@ -210,3 +210,25 @@ test('keeps literal apostrophes in legacy CSV without a protection marker', asyn
   assert.equal(restored.properties[0].name, "'@Nome");
   assert.equal(JSON.parse(restored.rows[0].values)[restored.properties[0].id], "'+literal");
 });
+
+test('duplicate source IDs reject the whole file before preview or writes, without exposing cells', async () => {
+  const csv = Buffer.from('##,BaseA\nid,order,Notes\nunique,0,A\n##,BaseB\nid,order,Notes\nprivate-id,0,"one\ntwo"\n"private-id",1,Second');
+  const before = await prisma.database.count();
+  const preview = importer.previewFile(csv, 'test.csv', 'text/csv');
+  assert.deepEqual(preview.counts, {});
+  assert.equal(preview.errors.length, 1);
+  assert.match(preview.errors[0], /Seção 2: ID repetido nos registros 1 e 2/);
+  assert.doesNotMatch(preview.errors[0], /private-id|Second/);
+  const result = await importer.importFile(target, csv, 'test.csv', 'text/csv');
+  assert.deepEqual(result, { success: false, counts: {}, errors: preview.errors });
+  assert.equal(await prisma.database.count(), before);
+});
+
+test('different bases can reuse source IDs and rows without IDs remain distinct', async () => {
+  const csv = Buffer.from('##,Scoped1\nid,order,Notes\nrow1,0,A\n,1,B\n,2,C\n##,Scoped2\nid,order,Notes\nrow1,0,D');
+  const result = await importer.importFile(target, csv, 'test.csv', 'text/csv');
+  assert.deepEqual(result.errors, []);
+  assert.equal(result.counts.rows, 4);
+  const bases = await prisma.database.findMany({ where: { userId: target, title: { in: ['Scoped1','Scoped2'] } }, include: { rows: true }, orderBy: { title: 'asc' } });
+  assert.deepEqual(bases.map(base => base.rows.length), [3, 1]);
+});

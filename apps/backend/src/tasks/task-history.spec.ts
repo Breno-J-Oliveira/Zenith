@@ -126,7 +126,9 @@ test('a confirmed capture date is atomic and a replay cannot reschedule it', asy
   for (const invalid of [{ plannedDate: '2027-02-29' }, { plannedDate: null }, { date: '2027-01-01' }]) {
     await assert.rejects(service.capture(owner, { ...data, ...invalid }), /válid/);
   }
-  const planned = await service.capture(owner, { ...data, plannedDate: '2028-02-29' });
+  await assert.rejects(service.capture(owner, { ...data, description: 'x'.repeat(2001) }), /2000/);
+  const planned = await service.capture(owner, { ...data, plannedDate: '2028-02-29', description: 'Nota de captura' });
+  assert.equal(planned.description, 'Nota de captura');
   assert.equal(planned.date, '2028-02-29');
   assert.deepEqual(await service.capture(owner, { ...data, plannedDate: '2028-03-01' }), planned);
 });

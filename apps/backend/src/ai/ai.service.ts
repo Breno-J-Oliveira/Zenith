@@ -85,19 +85,22 @@ export class AIService {
     const today = getCivilDate();
 
     const goals = await this.goalsService.findAll(userId);
-    const routineTasks = await this.routinesService.getTasksForDate(userId, today);
-    const goalTasks = await this.goalsService.getTasks(userId);
-    const todayGoalTasks = goalTasks.filter(t => t.date === today);
+    // Uma consulta evita contar duas vezes tarefas planejadas que também vencem hoje.
+    const tasks = await this.prisma.task.findMany({
+      where: {
+        userId, bucket: 'inbox', status: 'ACTIVE', completed: false,
+        OR: [{ date: today }, { deadline: { lte: today } }],
+      },
+      select: { date: true, deadline: true, goalId: true, routineId: true, time: true, title: true },
+    });
+    const overdue = tasks.filter(task => task.deadline && task.deadline < today).length;
+    const due = tasks.filter(task => task.deadline === today).length;
     const appointments = await this.schedulerService.findAll(userId);
     const todayAppointments = appointments.filter(a => a.date === today);
-
     const allTodayItems = [
-      ...routineTasks.map(t => ({ title: t.title, time: (t as any).time || '—', type: 'rotina' })),
-      ...todayGoalTasks.map(t => ({ title: t.title, time: '—', type: 'tarefa' })),
+      ...tasks.map(task => ({ title: task.title, time: task.time ?? '—', type: task.routineId ? 'rotina' : 'tarefa' })),
       ...todayAppointments.map(a => ({ title: a.title, time: `${a.startTime}-${a.endTime}`, type: 'compromisso' })),
-    ].sort((a, b) => a.time.localeCompare(b.time));
-
-    const activeRoutines = await this.routinesService.findAll(userId);
+    ];
 
     const goalProgress = await Promise.all(
       goals.map(async g => ({
@@ -106,17 +109,10 @@ export class AIService {
       }))
     );
 
-    // Try Gemini first
-    if (this.geminiProvider) {
+    // Não envie títulos pessoais ao provedor. Contagens de prazos são determinísticas.
+    if (this.geminiProvider && !due && !overdue && tasks.every(t => t.goalId || t.routineId)) {
       try {
-        const context = {
-          date: today,
-          tasksToday: allTodayItems,
-          totalTasks: allTodayItems.length,
-          activeGoals: goalProgress,
-          activeRoutines: activeRoutines.length,
-        };
-
+        const activeRoutines = (await this.routinesService.findAll(userId)).filter(r => r.active);
         const prompt = `Você é o assistente do Zenith. Gere um briefing diário curto e amigável (máximo 3 frases) baseado nos dados abaixo. Comece com "Bom dia!" ou saudação apropriada. Seja encorajador mas conciso.
 
 Dados do dia ${today}:
@@ -142,12 +138,14 @@ Gere apenas o texto do briefing, sem JSON.`;
       parts.push(`, incluindo ${todayAppointments.map(a => `${a.title} às ${a.startTime}`).join(' e ')}`);
     }
     parts.push('.');
+    if (due) parts.push(due === 1 ? ' Um prazo vence hoje.' : ` ${due} prazos vencem hoje.`);
+    if (overdue) parts.push(overdue === 1 ? ' Um prazo está vencido.' : ` ${overdue} prazos estão vencidos.`);
     if (goalProgress.length > 0) {
       const topGoal = goalProgress.sort((a, b) => b.progress - a.progress)[0];
       parts.push(` Sua meta "${topGoal.title}" está em ${topGoal.progress}% — continue assim!`);
     }
     if (allTodayItems.length === 0) {
-      parts.push(' Dia livre para se organizar ou criar novas metas.');
+      parts.push(' Nenhuma tarefa pendente ou compromisso para hoje.');
     }
 
     return { text: parts.join(''), source: 'template' };

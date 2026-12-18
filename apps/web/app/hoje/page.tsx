@@ -166,11 +166,17 @@ function HojePageContent() {
     const controller = new AbortController();
     setBriefing(null);
     setBriefingError(false);
-    apiGet<Briefing>('/ai/briefing', { signal: controller.signal })
-      .then((data) => { if (!controller.signal.aborted) setBriefing(data); })
-      .catch(() => { if (!controller.signal.aborted) setBriefingError(true); });
-    return () => controller.abort();
-  }, [today]);
+    if (calendarLoading || tasksLoading || pendingIds.length) return;
+    const timer = window.setTimeout(() => {
+      apiGet<Briefing>('/ai/briefing', { signal: controller.signal })
+        .then((data) => { if (!controller.signal.aborted) setBriefing(data); })
+        .catch(() => { if (!controller.signal.aborted) setBriefingError(true); });
+    }, 300);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [today, tasks, events, calendarLoading, tasksLoading, pendingIds]);
 
   useEffect(() => {
     if (!focusTarget) return;
@@ -272,9 +278,15 @@ function HojePageContent() {
     { label: 'Algum dia', entries: tasks.filter(task => task.bucket === 'someday') },
     { label: 'Arquivadas', entries: tasks.filter(task => task.bucket === 'archived') },
   ];
-  function deadlineControl(task: Task) {
-    return <Deadline task={task} today={today} busy={pendingIds.includes(task.id)}
-      onSave={deadline => changeTask(task, { deadline })} />;
+  function taskDetails(task: Task) {
+    return <>
+      {task.description?.trim() && <details className="text-sm">
+        <summary className="cursor-pointer py-3" aria-label={`Nota: ${task.title}`}>Nota</summary>
+        <p className="whitespace-pre-wrap break-words pb-2">{task.description}</p>
+      </details>}
+      <Deadline task={task} today={today} busy={pendingIds.includes(task.id)}
+        onSave={deadline => changeTask(task, { deadline })} />
+    </>;
   }
   const upcoming = tasks
     .filter((task) => task.date && task.date > today)
@@ -362,7 +374,7 @@ function HojePageContent() {
             </form>
           </details>
         )}
-        {item.personal && deadlineControl(item.personal)}
+        {item.personal && taskDetails(item.personal)}
         {item.personal && <TaskHistory taskId={item.personal.id} title={item.personal.title} />}
         {error && <p role="alert" className="mt-2 text-sm text-[var(--color-danger)]">{error.message}</p>}
       </li>
@@ -424,7 +436,7 @@ function HojePageContent() {
                   <button type="button" className="btn btn-ghost min-h-11" disabled={pendingIds.includes(task.id)}
                     aria-label={`Arquivar: ${task.title}`} onClick={() => void changeTask(task, { bucket: 'archived' })}>Arquivar</button>
                 </div>
-                {deadlineControl(task)}
+                {taskDetails(task)}
                 <TaskHistory taskId={task.id} title={task.title} />
                 {actionErrors[task.id] && <p role="alert" className="text-sm text-[var(--color-danger)]">{actionErrors[task.id]?.message}</p>}
               </>
@@ -437,7 +449,7 @@ function HojePageContent() {
                 {entries.map(task => (
                   <li key={task.id} className="space-y-2 py-3">
                     <p className="break-words font-medium">{task.title}</p>
-                    {deadlineControl(task)}
+                    {taskDetails(task)}
                     <button type="button" className="btn btn-secondary min-h-11" disabled={pendingIds.includes(task.id)}
                       aria-label={`Restaurar na caixa: ${task.title}`} onClick={() => void changeTask(task, { bucket: 'inbox' })}>
                       Restaurar na caixa
@@ -490,7 +502,7 @@ function HojePageContent() {
                         Devolver à caixa
                       </button>
                     </div>
-                    {deadlineControl(task)}
+                    {taskDetails(task)}
                     <TaskHistory taskId={task.id} title={task.title} />
                     {error && (
                       <div className="flex flex-wrap items-center gap-2">
@@ -593,7 +605,7 @@ function HojePageContent() {
                     busy={pendingIds.includes(task.id)}
                     onPlan={(item, date) => void changeTask(item, { date })}
                   />
-                  {deadlineControl(task)}
+                  {taskDetails(task)}
                   <TaskHistory taskId={task.id} title={task.title} />
                   {actionErrors[task.id] && <p role="alert" className="text-sm text-[var(--color-danger)]">{actionErrors[task.id]?.message}</p>}
                 </li>

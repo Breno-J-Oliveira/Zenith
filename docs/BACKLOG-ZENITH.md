@@ -266,6 +266,15 @@ Pendências de validação incluem celular físico, uso diário e revisão da re
 
 - **Z-050** Prazo civil independente da data de execução. Reagendamento, arquivamento e restauração preservam o prazo.
 - **Z-047 / Z-046** Algum dia e arquivo recebem tarefas pessoais pendentes. O arquivo em lote mantém as falhas selecionadas. Restaurar devolve à caixa sem data. Arquivar não exclui e não conclui.
-- **Z-057** Retomada opcional em data futura de São Paulo. A pausa suspende geração automática e lembretes da série. Ocorrências já geradas permanecem, inclusive durante a pausa. Geração manual continua possível.
+- **Z-057** Retomada opcional em data futura de São Paulo. A pausa suspende geração automática e lembretes da série. Ocorrências já geradas permanecem, inclusive durante a pausa. Desde 18/12, a geração manual também fica bloqueada enquanto a pausa estiver vigente.
 - **Z-069** Foco associado a uma tarefa pessoal de hoje, com pausa e recarga na mesma aba. O relógio usa armazenamento de sessão por conta. O término não conclui a tarefa automaticamente. Histórico de sessões permanece pendente.
 - O JSON contempla prazo, destino e retomada. Versões antigas podem rejeitar esses campos. A migração adiciona colunas sem apagar registros. Para voltar à versão anterior, preserve o banco atualizado e restaure uma cópia do backup anterior em ambiente separado antes de decidir sobre a troca.
+
+### Auditoria e captura — 18/12/2026
+
+- **D-CSV** A prévia e a importação rejeitam o arquivo inteiro se um ID não vazio se repetir na mesma base. A mensagem aponta números da seção e dos registros, sem conteúdo privado. IDs iguais em bases distintas são independentes. Linhas sem ID criam novos registros a cada importação.
+- **Resumo** Considera tarefas pessoais planejadas e prazos vencidos ou de hoje uma única vez. Notas ficam fora do resumo. A revisão semanal mostra o prazo separadamente.
+- **Pausa e contraste** A API exige retomar a série antes de gerar manualmente. Teste de contraste no Chromium cobre ações em quatro temas, duas larguras e estados de interação. Não equivale a uma auditoria integral de acessibilidade.
+- **Z-044** Botão Capturar na navegação móvel, Metas em Mais. Atalho local Alt+N, Alt+Q ou desligado. Em Hoje o foco volta à captura sem trocar de página.
+- **Z-045** Nota opcional de até 2000 caracteres. Escolher a data sugerida copia a frase original para a nota, editável antes de confirmar. Repetir uma captura com o mesmo identificador mantém a primeira gravação.
+- **Operação** O menu informa o alcance da saída. O ensaio em CI compara também o conteúdo restaurado do SQLite. Ainda falta um ensaio integrado com anexos e recuperação de conta encerrada.

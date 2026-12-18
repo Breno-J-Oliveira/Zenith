@@ -301,7 +301,7 @@ function RoutineContent() {
                     {!routine.active && routine.resumeOn && <p className="mt-2 text-sm">
                       Retomada automática em {routine.resumeOn.split('-').reverse().join('/')}.
                     </p>}
-                    {!routine.active && <p className="mt-2 text-sm text-[var(--color-text-secondary)]">As tarefas já geradas continuam na agenda.</p>}
+                    {!routine.active && <p className="mt-2 text-sm text-[var(--color-text-secondary)]">Retome a rotina para gerar novas tarefas. As já geradas continuam na agenda.</p>}
                     {errors[routine.id] && <p role="alert" className="mt-2 text-sm">{errors[routine.id]}</p>}
                     {made !== undefined && (
                       <div className="mt-3 border-t border-[var(--color-surface-2)] pt-3">

@@ -284,6 +284,8 @@ async function verify() {
     await taskButton('Desfazer').waitFor();
 
     const navigation = page.getByRole('navigation', { name: 'Navegação móvel' });
+    await navigation.getByRole('button', { name: 'Capturar', exact: true }).click();
+    await page.waitForFunction(() => document.activeElement?.id === 'capture-title');
     await navigation.getByText('Mais', { exact: true }).click();
     await navigation.getByRole('link', { name: 'Relatório', exact: true }).click();
     await page.getByRole('heading', { name: 'Revisão semanal' }).waitFor();
@@ -1035,6 +1037,10 @@ async function verify() {
     await weekdayCard.getByLabel('Retomar em').fill(tomorrowDate);
     await weekdayCard.getByRole('button', { name: /^Pausar até/ }).click();
     await weekdayCard.getByText(/^Retomada automática em/).waitFor();
+    assert.ok(await weekdayCard.getByRole('button', { name: 'Gerar agora' }).isDisabled());
+    await request(api + '/routines/' + weekdayRoutine.id + '/generate-tasks?days=7', {
+      token: ownerToken, body: {}, expected: 409,
+    });
     await page.reload();
     await weekdayCard.getByText(/^Retomada automática em/).waitFor();
 
@@ -1124,7 +1130,11 @@ async function verify() {
       page.waitForResponse(response => response.url() === captureUrl && response.request().method() === 'POST'),
       page.getByRole('button', { name: 'Salvar com data', exact: true }).click(),
     ]);
-    assert.equal((await datedResponse.json()).date, civilToday);
+    const capturedWithDate = await datedResponse.json();
+    assert.equal(capturedWithDate.date, civilToday);
+    assert.equal(capturedWithDate.description, 'Comprar material amanhã');
+    await page.locator('summary[aria-label="Nota: Comprar material"]').click();
+    await page.getByText('Comprar material amanhã', { exact: true }).waitFor();
     const batchTitle = 'Conferir orçamento hoje';
     await capture.fill(batchTitle);
     const [inboxResponse] = await Promise.all([
@@ -1194,6 +1204,7 @@ async function verify() {
     // A rotação durante a jornada pode ter revogado o token inicial do proprietário.
     await request(api + '/auth/me', { token: signedOutToken });
     await page.getByRole('button', { name: 'Menu da conta' }).click();
+    await page.getByText('Sair encerra as sessões desta conta em todos os dispositivos.', { exact: true }).waitFor();
     await page.getByRole('button', { name: 'Sair', exact: true }).click();
     await page.waitForURL(url => url.pathname === '/login/');
     assert.equal((await context.cookies()).some(cookie => cookie.name === 'zenith_refresh'), false);

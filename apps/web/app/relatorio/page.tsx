@@ -185,6 +185,9 @@ export default function RelatorioPage() {
                               </button>
                               <span className="min-w-0 self-center break-words">
                                 <span className="sr-only">{complete ? 'Concluída' : 'Pendente'}. </span><span>{task.title}</span>
+                                {task.deadline && <span className="block text-sm">
+                                  Prazo: {task.deadline.split('-').reverse().join('/')}{!complete && task.deadline < today ? ' · Vencido' : ''}
+                                </span>}
                               </span>
                             </div>
                             {!complete && (

@@ -28,6 +28,7 @@ export function parseZenithCsv(input: string): CsvSection[] {
   const sections: CsvSection[] = [];
   const titles = new Set<string>();
   let section: CsvSection | undefined;
+  const positions = new Map<string, number>();
   let record: string[] = [];
   let field = '';
   let quoted = false;
@@ -37,6 +38,7 @@ export function parseZenithCsv(input: string): CsvSection[] {
     if (!title.trim()) throw new Error('Há uma base sem título.');
     if (titles.has(title)) throw new Error('Há bases com o mesmo título no CSV.');
     titles.add(title);
+    positions.clear();
     section = { title, header: [], rows: [] };
     sections.push(section);
   }
@@ -56,7 +58,17 @@ export function parseZenithCsv(input: string): CsvSection[] {
         if (record.length !== section.header.length) {
           throw new Error('Uma linha tem um número de colunas diferente do cabeçalho.');
         }
-        section.rows.push(record.map(decode));
+        const row = record.map(decode);
+        // Uma identidade pertence à base. IDs vazios solicitam novas linhas independentes.
+        if (row[0]) {
+          const position = section.rows.length + 1;
+          const first = positions.get(row[0]);
+          if (first !== undefined) {
+            throw new Error(`Seção ${sections.length}: ID repetido nos registros ${first} e ${position}. Corrija o CSV antes de importar.`);
+          }
+          positions.set(row[0], position);
+        }
+        section.rows.push(row);
       }
     }
     record = [];

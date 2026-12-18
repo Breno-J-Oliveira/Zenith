@@ -347,6 +347,7 @@ export class ImportService {
       }
     }
 
+    const destinations = new Set<string>();
     for (const [sourceId, rawOrder, ...cells] of rows) {
       const order = csvRowOrder(rawOrder);
       if (order === undefined) {
@@ -367,6 +368,8 @@ export class ImportService {
       });
       const current = candidates.find(row => row.id === sourceId) ?? candidates[0];
       const id = current?.id ?? destinationId;
+      if (destinations.has(id)) throw new Error('Duas linhas apontam para o mesmo destino.');
+      destinations.add(id);
       const values = mergeCsvValues(properties, cells, current ? JSON.parse(current.values) : {});
       await tx.row.upsert({
         where: { id, databaseId: database.id },
