@@ -458,8 +458,10 @@ async function verify() {
     await stepsForTask.click();
     await page.getByLabel('Uma subtarefa por linha').fill('Preparar material\nSeparar exercícios');
     await page.getByRole('button', { name: 'Adicionar subtarefas' }).click();
-    await page.getByRole('checkbox', { name: 'Preparar material' }).check();
+    const stepBox = page.getByRole('checkbox', { name: 'Preparar material' });
+    await stepBox.click();
     await page.getByText('1 de 2 concluídas', { exact: true }).waitFor();
+    assert.equal(await stepBox.isChecked(), true);
     await page.getByText('Fechar o dia', { exact: true }).click();
     const reviewNote = page.getByLabel('Nota de fechamento (opcional)');
     await reviewNote.fill('Retomar os exercícios amanhã.');
@@ -469,6 +471,8 @@ async function verify() {
     await stepsForTask.click();
     await page.getByText('1 de 2 concluídas', { exact: true }).waitFor();
     await page.getByText('Fechar o dia', { exact: true }).click();
+    await page.getByText('Fechamento salvo.', { exact: true }).waitFor();
+    assert.equal(await stepBox.isChecked(), true);
     assert.equal(await reviewNote.inputValue(), 'Retomar os exercícios amanhã.');
     await request(api + '/execution/checklists/' + firstChoice.id, { token: visitorToken, expected: 404 });
     assert.equal((await request(api + '/execution/reviews/' + civilToday, { token: visitorToken })).note, '');
