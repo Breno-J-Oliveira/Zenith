@@ -75,7 +75,7 @@ export class GoalsService {
 
   async getProgress(userId: string, goalId: string): Promise<number> {
     const goal = await this.findOne(userId, goalId);
-    const items: { completed: boolean }[] = [...goal.milestones, ...goal.tasks];
+    const items: { completed: boolean }[] = [...goal.milestones, ...goal.tasks.filter(task => task.status !== 'CANCELLED')];
     if (items.length === 0) return 0;
     const done = items.filter(i => i.completed).length;
     return Math.round((done / items.length) * 100);

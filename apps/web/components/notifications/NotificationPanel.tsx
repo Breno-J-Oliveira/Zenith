@@ -1,287 +1,160 @@
 'use client';
 
-import { Bell, CircleCheck, CircleX, Info, TriangleAlert } from 'lucide-react';
-import { useState, useEffect } from 'react';
-import { apiGet, apiPatch, apiDelete } from '@/lib/api';
+import { useEffect, useRef, useState } from 'react';
+import { X } from 'lucide-react';
+import { apiGet, apiPatch, apiDelete, ApiRequestError } from '@/lib/api';
 
-interface Notification {
+interface Notice {
   id: string;
   title: string;
   body: string;
-  type: 'info' | 'success' | 'warning' | 'error' | 'reminder';
   read: boolean;
   relatedType?: string;
   relatedId?: string;
   createdAt: string;
 }
-interface NotificationCount {
-  total: number;
-  unread: number;
-  byType: Record<string, number>;
-}
+type Target = { title: string; detail: string };
+const filters = { all: 'Todas', unread: 'Não lidas', read: 'Lidas' };
+const pageSize = 20;
+const date = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'America/Sao_Paulo' });
 
-export function NotificationPanel({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) {
-  const [notifications, setNotifications] = useState<Notification[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [filter, setFilter] = useState<'all' | 'unread'>('all');
+export function NotificationPanel({ onClose }: { onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [filter, setFilter] = useState<keyof typeof filters>('all');
+  const [offset, setOffset] = useState(0);
+  const [revision, setRevision] = useState(0);
+  const [items, setItems] = useState<Notice[] | null>(null);
+  const [counts, setCounts] = useState<{ total: number; unread: number }>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [target, setTarget] = useState<Target | null>(null);
+  const [message, setMessage] = useState('');
 
   useEffect(() => {
-    if (isOpen) {
-      fetchNotifications();
-    }
-  }, [isOpen]);
+    const element = dialog.current!;
+    element.showModal();
+    return () => element.close();
+  }, []);
 
-  const fetchNotifications = async () => {
-    setLoading(true);
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const params = { limit: String(pageSize), offset: String(offset), unread: String(filter === 'unread'), status: filter };
+    Promise.all([
+      apiGet<Notice[]>('/notifications', { params, signal }),
+      apiGet<{ total: number; unread: number }>('/notifications/count', { signal }),
+    ]).then(([list, totals]) => {
+      if (signal.aborted) return;
+      if (!list.length && offset) {
+        setOffset(Math.max(0, offset - pageSize));
+        return;
+      }
+      setItems(list);
+      setCounts(totals);
+    }).catch(() => {
+      if (!signal.aborted) setError('Não foi possível carregar as notificações.');
+    });
+    return () => controller.abort();
+  }, [filter, offset, revision]);
+
+  function refresh(nextOffset = offset) {
+    setItems(null);
+    setCounts(undefined);
+    setError('');
+    setMessage('');
+    setTarget(null);
+    setOffset(nextOffset);
+    setRevision(value => value + 1);
+  }
+
+  async function change(request: () => Promise<unknown>, success: string) {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    setMessage('');
     try {
-      const data = await apiGet<Notification[]>('/notifications');
-      setNotifications(Array.isArray(data) ? data : []);
-    } catch (err) {
-      console.error('Erro ao carregar notificações:', err);
-      setNotifications([]);
+      await request();
+      refresh();
+      setMessage(success);
+    } catch {
+      setError('Não foi possível confirmar a alteração. Atualize a lista para conferir.');
     } finally {
-      setLoading(false);
+      setBusy(false);
     }
-  };
+  }
 
-  const markAsRead = async (id: string) => {
-    // Optimistic update
-    setNotifications(prev =>
-      prev.map(n => n.id === id ? { ...n, read: true } : n)
-    );
+  async function openTarget(id: string) {
+    setBusy(true);
+    setTarget(null);
+    setError('');
+    setMessage('');
     try {
-      await apiPatch(`/notifications/${id}/read`);
-    } catch (err) {
-      console.error('Erro ao marcar como lida:', err);
-      // Reverter se falhar
-      setNotifications(prev =>
-        prev.map(n => n.id === id ? { ...n, read: false } : n)
-      );
+      setTarget(await apiGet<Target>(`/notifications/${encodeURIComponent(id)}/target`));
+    } catch (cause) {
+      setError(cause instanceof ApiRequestError && cause.status === 404
+        ? 'O item foi removido ou você não tem acesso a ele.'
+        : 'Não foi possível abrir o item. Tente novamente.');
+    } finally {
+      setBusy(false);
     }
-  };
+  }
 
-  const markAllAsRead = async () => {
-    // Optimistic
-    const previous = notifications;
-    setNotifications(prev => prev.map(n => ({ ...n, read: true })));
-    try {
-      await apiPatch('/notifications/read-all');
-    } catch (err) {
-      console.error('Erro ao marcar todas como lidas:', err);
-      setNotifications(previous);
-    }
-  };
-
-  const deleteNotification = async (id: string) => {
-    // Optimistic
-    const previous = notifications;
-    setNotifications(prev => prev.filter(n => n.id !== id));
-    try {
-      await apiDelete(`/notifications/${id}`);
-    } catch (err) {
-      console.error('Erro ao excluir notificação:', err);
-      setNotifications(previous);
-    }
-  };
-
-  const getTypeIcon = (type: string) => {
-    switch (type) {
-      case 'success': return <CircleCheck aria-hidden="true" className="h-5 w-5" />;
-      case 'warning': return <TriangleAlert aria-hidden="true" className="h-5 w-5" />;
-      case 'error': return <CircleX aria-hidden="true" className="h-5 w-5" />;
-      case 'reminder': return <Bell aria-hidden="true" className="h-5 w-5" />;
-      default: return <Info aria-hidden="true" className="h-5 w-5" />;
-    }
-  };
-
-  const getTypeColor = (type: string) => {
-    switch (type) {
-      case 'success': return 'bg-[var(--color-success-glow)] text-[var(--color-success)] border-[var(--color-success)]/30';
-      case 'warning': return 'bg-[var(--color-warning-glow)] text-[var(--color-warning)] border-[var(--color-warning)]/30';
-      case 'error': return 'bg-[var(--color-danger-glow)] text-[var(--color-danger)] border-[var(--color-danger)]/30';
-      case 'reminder': return 'bg-[var(--color-primary-subtle)] text-[var(--color-primary)] border-[var(--color-primary)]/30';
-      default: return 'bg-[var(--color-info-glow)] text-[var(--color-info)] border-[var(--color-info)]/30';
-    }
-  };
-
-  const formatTime = (date: string) => {
-    const now = new Date();
-    const notificationDate = new Date(date);
-    const diff = now.getTime() - notificationDate.getTime();
-    const minutes = Math.floor(diff / 60000);
-    const hours = Math.floor(diff / 3600000);
-    const days = Math.floor(diff / 86400000);
-
-    if (minutes < 1) return 'Agora mesmo';
-    if (minutes < 60) return `${minutes}min atrás`;
-    if (hours < 24) return `${hours}h atrás`;
-    if (days < 7) return `${days}d atrás`;
-    return notificationDate.toLocaleDateString('pt-BR');
-  };
-
-  if (!isOpen) return null;
-
-  const filteredNotifications = filter === 'unread'
-    ? notifications.filter(n => !n.read)
-    : notifications;
-  const unreadCount = notifications.filter(n => !n.read).length;
-
+  const totals = counts && { all: counts.total, unread: counts.unread, read: counts.total - counts.unread };
   return (
-    <div className="fixed top-16 right-4 z-50 w-96 max-h-[600px] bg-[var(--color-surface-1)] border border-[var(--color-surface-2)] rounded-2xl shadow-2xl overflow-hidden animate-slide-in-up">
-      {/* Header */}
-      <div className="flex items-center justify-between p-4 border-b border-[var(--color-surface-2)] bg-gradient-to-r from-[var(--color-surface-2)]/30 to-transparent">
-        <div className="flex items-center gap-2">
-          <div className="w-8 h-8 rounded-lg bg-[var(--color-warning-glow)] text-[var(--color-warning)] flex items-center justify-center">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
-              <path d="M13.73 21a2 2 0 0 1-3.46 0" />
-            </svg>
-          </div>
-          <div>
-            <h3 className="font-orbitron text-sm font-bold text-[var(--color-text)]">Notificações</h3>
-            <p className="text-[10px] text-[var(--color-text-muted)]">
-              {unreadCount > 0 ? `${unreadCount} não lida${unreadCount !== 1 ? 's' : ''}` : 'Tudo em dia'}
-            </p>
-          </div>
+    <dialog ref={dialog} onCancel={onClose} aria-labelledby="notifications-heading"
+      className="fixed m-auto w-[min(32rem,94vw)] max-h-[90dvh] rounded-2xl bg-[var(--color-surface-1)] text-[var(--color-text)] shadow-xl backdrop:bg-black/50">
+      <div className="sticky top-0 z-10 bg-[var(--color-surface-1)] px-4 pt-3">
+        <div className="flex items-center justify-between">
+          <h2 id="notifications-heading" className="font-orbitron text-base font-bold">Notificações</h2>
+          <button className="btn btn-ghost min-h-11 min-w-11" aria-label="Fechar notificações" onClick={() => { dialog.current?.close(); onClose(); }}>
+            <X aria-hidden="true" size={18} />
+          </button>
         </div>
-        <div className="flex items-center gap-2">
-          {unreadCount > 0 && (
-            <button
-              onClick={markAllAsRead}
-              className="text-xs text-[var(--color-text-dim)] hover:text-[var(--color-primary)] transition-colors px-2 py-1 rounded-lg hover:bg-[var(--color-surface-2)]/50"
-            >
-              Marcar todas
+        <div className="flex flex-wrap gap-1 py-2" role="group" aria-label="Filtrar notificações">
+          {(Object.keys(filters) as (keyof typeof filters)[]).map(key => (
+            <button key={key} disabled={busy} aria-pressed={filter === key} aria-label={filters[key]}
+              className={`min-h-11 flex-1 rounded-lg px-1 text-sm ${filter === key ? 'bg-[var(--color-surface-2)] font-bold underline underline-offset-4' : ''}`}
+              onClick={() => { setFilter(key); refresh(0); }}>
+              {filters[key]} {totals && `(${totals[key]})`}
             </button>
-          )}
-          <button
-            onClick={onClose}
-            className="p-1.5 rounded-lg text-[var(--color-text-dim)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-2)] transition-colors"
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <line x1="18" y1="6" x2="6" y2="18" />
-              <line x1="6" y1="6" x2="18" y2="18" />
-            </svg>
-          </button>
+          ))}
         </div>
+        {error && <div role="alert" className="pb-2 text-sm">{error} <button className="underline" onClick={() => refresh()}>Atualizar lista</button></div>}
+        {message && <p role="status" className="pb-2 text-sm">{message}</p>}
+        {target && <div role="status" className="rounded-lg bg-[var(--color-surface-2)] p-3 break-words text-sm">
+          <strong>{target.title}</strong><p>{target.detail}</p>
+          <button className="min-h-11 underline" onClick={() => setTarget(null)}>Fechar detalhes</button>
+        </div>}
       </div>
-
-      {/* Filter Tabs */}
-      <div className="flex gap-1 p-2 border-b border-[var(--color-surface-2)] bg-[var(--color-surface-2)]/20">
-        {[
-          { key: 'all', label: 'Todas', count: notifications.length },
-          { key: 'unread', label: 'Não lidas', count: unreadCount },
-        ].map(tab => (
-          <button
-            key={tab.key}
-            onClick={() => setFilter(tab.key as any)}
-            className={`flex-1 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
-              filter === tab.key
-                ? 'bg-[var(--color-primary-subtle)] text-[var(--color-primary)]'
-                : 'text-[var(--color-text-dim)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-2)]/50'
-            }`}
-          >
-            {tab.label}
-            {tab.count > 0 && (
-              <span className="ml-1 text-[10px] opacity-70">({tab.count})</span>
-            )}
-          </button>
-        ))}
-      </div>
-
-      {/* Content */}
-      <div className="max-h-[450px] overflow-y-auto">
-        {loading ? (
-          <div className="flex items-center justify-center py-12">
-            <div className="w-8 h-8 rounded-full border-2 border-[var(--color-surface-2)] border-t-[var(--color-primary)] animate-spin" />
-          </div>
-        ) : filteredNotifications.length === 0 ? (
-          <div className="p-8 text-center">
-            <div className="w-16 h-16 mx-auto mb-4 rounded-full bg-[var(--color-surface-2)] flex items-center justify-center">
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--color-text-muted)" strokeWidth="1.5">
-                <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
-                <path d="M13.73 21a2 2 0 0 1-3.46 0" />
-              </svg>
-            </div>
-            <p className="text-sm text-[var(--color-text-dim)] mb-1">
-              {filter === 'unread' ? 'Nenhuma notificação não lida' : 'Nenhuma notificação'}
-            </p>
-            <p className="text-xs text-[var(--color-text-muted)]">
-              {filter === 'unread' ? 'Você está em dia!' : 'Volte mais tarde'}
-            </p>
-          </div>
-        ) : (
-          <div className="divide-y divide-[var(--border-subtle)]">
-            {filteredNotifications.map(notification => (
-              <div
-                key={notification.id}
-                onClick={() => !notification.read && markAsRead(notification.id)}
-                className={`p-4 hover:bg-[var(--color-surface-2)]/30 transition-all cursor-pointer group ${
-                  !notification.read ? 'bg-[var(--color-primary-subtle)]' : ''
-                }`}
-              >
-                <div className="flex items-start gap-3">
-                  <div className={`w-10 h-10 rounded-xl flex items-center justify-center text-lg shrink-0 border ${getTypeColor(notification.type)}`}>
-                    {getTypeIcon(notification.type)}
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center justify-between mb-1">
-                      <p className={`text-sm font-medium truncate ${!notification.read ? 'text-[var(--color-text)]' : 'text-[var(--color-text-dim)]'}`}>
-                        {notification.title}
-                      </p>
-                      <div className="flex items-center gap-1 shrink-0 ml-2">
-                        {!notification.read && (
-                          <div className="w-2 h-2 rounded-full bg-[var(--color-primary)] animate-pulse" />
-                        )}
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            deleteNotification(notification.id);
-                          }}
-                          className="p-1 rounded opacity-0 group-hover:opacity-100 text-[var(--color-text-muted)] hover:text-[var(--color-danger)] transition-all"
-                          title="Excluir"
-                        >
-                          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                            <line x1="18" y1="6" x2="6" y2="18" />
-                            <line x1="6" y1="6" x2="18" y2="18" />
-                          </svg>
-                        </button>
-                      </div>
-                    </div>
-                    <p className="text-xs text-[var(--color-text-muted)] line-clamp-2 mb-2">
-                      {notification.body}
-                    </p>
-                    <div className="flex items-center gap-2">
-                      <p className="text-[10px] text-[var(--color-text-muted)]">
-                        {formatTime(notification.createdAt)}
-                      </p>
-                      {notification.relatedType && (
-                        <span className="text-[9px] font-mono text-[var(--color-text-muted)] uppercase px-1.5 py-0.5 rounded bg-[var(--color-surface-2)]/50">
-                          {notification.relatedType}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                </div>
+      <div className="px-4 pb-4">
+        {!items && !error && <p role="status">Carregando notificações…</p>}
+        {counts && counts.unread > 0 && filter !== 'read' && <button disabled={busy} className="btn btn-ghost min-h-11"
+          onClick={() => change(() => apiPatch('/notifications/read-all'), 'Todas marcadas como lidas.')}>Marcar todas como lidas</button>}
+        {items?.length === 0 && <p className="py-4">Nenhuma notificação neste filtro.</p>}
+        <ul className="divide-y divide-[var(--border-subtle)]">
+          {items?.map(item => (
+            <li className="space-y-1 py-3 break-words text-sm" key={item.id}>
+              <time dateTime={item.createdAt} className="text-xs text-[var(--color-text-secondary)]">{date.format(new Date(item.createdAt))}</time>
+              <h3 className="font-semibold">{item.title}</h3>
+              <p>{item.body}</p>
+              <div className="flex flex-wrap gap-2">
+                {item.relatedId && ['routine', 'appointment'].includes(item.relatedType ?? '') &&
+                  <button disabled={busy} className="btn btn-secondary min-h-11" onClick={() => openTarget(item.id)}>
+                    {item.relatedType === 'routine' ? 'Abrir rotina' : 'Abrir compromisso'}
+                  </button>}
+                {!item.read && <button disabled={busy} className="btn btn-ghost min-h-11"
+                  onClick={() => change(() => apiPatch(`/notifications/${encodeURIComponent(item.id)}/read`), 'Notificação lida.')}>Marcar como lida</button>}
+                <button disabled={busy} className="btn btn-ghost min-h-11" aria-label={`Excluir notificação: ${item.title}`}
+                  onClick={() => change(() => apiDelete(`/notifications/${encodeURIComponent(item.id)}`), 'Notificação excluída.')}>Excluir</button>
               </div>
-            ))}
-          </div>
-        )}
+            </li>
+          ))}
+        </ul>
+        {totals && totals[filter] > pageSize && <div className="flex justify-between">
+          <button className="btn btn-ghost min-h-11" disabled={busy || !offset} onClick={() => refresh(offset - pageSize)}>Anterior</button>
+          <button className="btn btn-ghost min-h-11" disabled={busy || offset + pageSize >= totals[filter]} onClick={() => refresh(offset + pageSize)}>Próxima</button>
+        </div>}
       </div>
-
-      {/* Footer */}
-      {filteredNotifications.length > 0 && (
-        <div className="flex items-center justify-between p-3 border-t border-[var(--color-surface-2)] bg-[var(--color-surface-2)]/20">
-          <span className="text-xs text-[var(--color-text-muted)]">
-            {filteredNotifications.length} notificação{filteredNotifications.length !== 1 ? 's' : ''}
-          </span>
-          <button
-            onClick={onClose}
-            className="text-xs text-[var(--color-text-dim)] hover:text-[var(--color-primary)] transition-colors"
-          >
-            Fechar
-          </button>
-        </div>
-      )}
-    </div>
+    </dialog>
   );
 }

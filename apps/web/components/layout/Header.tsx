@@ -87,7 +87,7 @@ export function Header() {
               <button
                 onClick={() => setNotificationsOpen(!notificationsOpen)}
                 className="relative p-2 rounded-lg text-[var(--color-text-dim)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-2)]/50 transition-all duration-200"
-                title="Notificações"
+                title="Notificações" aria-label="Notificações" aria-haspopup="dialog" aria-expanded={notificationsOpen}
               >
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
@@ -169,7 +169,7 @@ export function Header() {
         <>
           <GlobalSearch isOpen={searchOpen} onClose={() => setSearchOpen(false)} />
           <CommandPalette isOpen={commandOpen} onClose={() => setCommandOpen(false)} />
-          <NotificationPanel isOpen={notificationsOpen} onClose={() => setNotificationsOpen(false)} />
+          {notificationsOpen && <NotificationPanel key={user?.id} onClose={() => setNotificationsOpen(false)} />}
         </>
       )}
     </>

@@ -100,3 +100,23 @@ test('preserva lembrete legado do dia e não aplica deduplicação a notificaç�
   await notifications.create(userId, ordinary);
   assert.equal(await prisma.notification.count({ where: { userId, title: ordinary.title, dedupeKey: null } }), 2);
 });
+
+test('central filtra antes de paginar e valida dono do aviso e do destino', async () => {
+  const user = 'central-owner';
+  const routine = await weeklyRoutine(user);
+  const other = await weeklyRoutine('central-other');
+  const create = (relatedId: string) => notifications.create(user, {
+    title: 'Aviso', body: 'Teste', relatedType: 'routine', relatedId,
+  });
+  const own = await create(routine.id);
+  await notifications.markAsRead(user, own.id);
+  const foreign = await create(other.id);
+  assert.deepEqual((await notifications.findAll(user, false, undefined, 1, true)).map(n => n.id), [own.id]);
+  assert.deepEqual((await notifications.findAll(user, true)).map(n => n.id), [foreign.id]);
+  assert.deepEqual(await notifications.findAll(user, false, undefined, 1, false, 2), []);
+  assert.equal((await notifications.target(user, own.id)).title, routine.title);
+  await assert.rejects(notifications.target(user, foreign.id), /indisponível/);
+  await assert.rejects(notifications.target('central-other', own.id), /não encontrada/);
+  await prisma.routine.delete({ where: { id: routine.id } });
+  await assert.rejects(notifications.target(user, own.id), /indisponível/);
+});

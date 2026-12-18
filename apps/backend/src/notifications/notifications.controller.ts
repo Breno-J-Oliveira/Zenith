@@ -16,13 +16,16 @@ export class NotificationsController {
     @Query('unread') unread?: string,
     @Query('type') type?: string,
     @Query('limit') limit?: string,
+    @Query('status') status?: string,
+    @Query('offset') offset?: string,
   ) {
-    const parsedLimit = limit ? Math.max(1, Math.min(100, parseInt(limit, 10))) : 50;
+    const parsedLimit = limit && /^\d+$/.test(limit) ? Math.max(1, Math.min(100, parseInt(limit, 10))) : 50;
     return this.notificationsService.findAll(
       user.id,
       unread === 'true',
       type as NotificationType | undefined,
-      parsedLimit,
+      parsedLimit, status === 'read',
+      offset && /^\d+$/.test(offset) ? Math.min(2147483647, Number(offset)) : 0,
     );
   }
 
@@ -36,6 +39,11 @@ export class NotificationsController {
   @Post('auto-check')
   autoCheck(@CurrentUser() user: ZenithUser) {
     return this.notificationsService.notifyTodaysRoutines(user.id);
+  }
+
+  @Get(':id/target')
+  target(@CurrentUser() user: ZenithUser, @Param('id') id: string) {
+    return this.notificationsService.target(user.id, id);
   }
 
   @Get(':id')

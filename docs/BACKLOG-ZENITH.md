@@ -278,3 +278,12 @@ Pendências de validação incluem celular físico, uso diário e revisão da re
 - **Z-044** Botão Capturar na navegação móvel, Metas em Mais. Atalho local Alt+N, Alt+Q ou desligado. Em Hoje o foco volta à captura sem trocar de página.
 - **Z-045** Nota opcional de até 2000 caracteres. Escolher a data sugerida copia a frase original para a nota, editável antes de confirmar. Repetir uma captura com o mesmo identificador mantém a primeira gravação.
 - **Operação** O menu informa o alcance da saída. O ensaio em CI compara também o conteúdo restaurado do SQLite. Ainda falta um ensaio integrado com anexos e recuperação de conta encerrada.
+
+### Execução e revisão — 18/12/2026
+
+- **Z-066** Na tarefa pessoal, abra Subtarefas e cole uma etapa por linha. Até 100 etapas de 200 caracteres. Marcar uma etapa não conclui a tarefa. A gravação verifica a versão para evitar sobrescrita por outra aba.
+- **Z-071** Fechar o dia apresenta tarefas pessoais de hoje, incluindo pendências, sem reagendá-las. A data do editor permite consultar ou editar a nota de outro dia. Os números da tela representam o dia atual, não uma foto histórica.
+- **Z-070** Salvar sessão e encerrar registra o tempo decorrido sem pausas. Apenas essa opção salva o registro. Histórico recente de 30 sessões. Excluir a tarefa remove suas sessões. A exportação JSON inclui as sessões, que não são importadas como eventos reais. Subtarefas e fechamentos são importáveis.
+- **Z-075 parcial** A central separa lidas e não lidas e abre detalhes atuais de rotina ou compromisso. Informa se o vínculo ficou indisponível. Não altera permissões nem canais de envio.
+- **Projetos em Metas** Filtro de pendentes, sem data e concluídas, próxima ação e planejamento por data. Tarefas canceladas não participam do cálculo de progresso.
+- **Fila seguinte** Horário silencioso para lembretes (Z-074), revisão do contraste e teclado nos novos controles (Z-077), e medição do uso diário. Beta comercial ainda depende de ensaios operacionais e validação com pessoas.

@@ -31,14 +31,15 @@ export class NotificationsService {
    * @param type filtro opcional por tipo (info, success, warning, error, reminder)
    * @param limit máximo de notificações (default 50)
    */
-  async findAll(userId: string, unreadOnly = false, type?: NotificationType, limit = 50) {
+  async findAll(userId: string, unreadOnly = false, type?: NotificationType, limit = 50, readOnly = false, offset = 0) {
     const records = await this.prisma.notification.findMany({
       where: {
         userId,
-        ...(unreadOnly && { read: false }),
+        ...(unreadOnly ? { read: false } : readOnly ? { read: true } : {}),
         ...(type && { type: type as any }),
       },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      skip: offset,
       take: limit,
     });
     return records.map((r) => this.format(r));
@@ -72,6 +73,27 @@ export class NotificationsService {
     return this.format(record);
   }
 
+  async target(userId: string, notificationId: string) {
+    const { relatedType, relatedId } = await this.findOne(userId, notificationId);
+    if (relatedId && relatedType === 'routine') {
+      const routine = await this.prisma.routine.findFirst({
+        where: { id: relatedId, userId },
+        select: { title: true, time: true, duration: true, active: true, resumeOn: true },
+      });
+      if (routine) {
+        const active = routine.active || (routine.resumeOn && routine.resumeOn <= getCivilDate());
+        return { title: routine.title, detail: `${routine.time} · ${routine.duration} min · ${active ? 'Ativa' : 'Pausada'}` };
+      }
+    }
+    if (relatedId && relatedType === 'appointment') {
+      const item = await this.prisma.appointment.findFirst({
+        where: { id: relatedId, userId }, select: { title: true, date: true, startTime: true, endTime: true },
+      });
+      if (item) return { title: item.title, detail: `${item.date.split('-').reverse().join('/')} · ${item.startTime} · ${item.endTime}` };
+    }
+    throw new NotFoundException('Item indisponível.');
+  }
+
   async create(userId: string, dto: CreateNotificationDTO) {
     const record = await this.prisma.notification.create({
       data: {
@@ -92,8 +114,8 @@ export class NotificationsService {
    */
   async createForAppointment(userId: string, appointmentId: string, title: string, date: string, startTime: string) {
     return this.create(userId, {
-      title: `📅 Compromisso: ${title}`,
-      body: `Hoje às ${startTime}`,
+      title: `Compromisso: ${title}`,
+      body: `${date.split('-').reverse().join('/')} às ${startTime}`,
       type: 'reminder',
       relatedType: 'appointment',
       relatedId: appointmentId,
@@ -134,7 +156,7 @@ export class NotificationsService {
         const notification = await this.prisma.notification.create({
           data: {
             userId,
-            title: `🔄 Rotina: ${routine.title}`,
+            title: `Rotina: ${routine.title}`,
             body: `Não esqueça da sua rotina de hoje às ${routine.time}!`,
             type: 'reminder',
             relatedType: 'routine',
@@ -164,7 +186,7 @@ export class NotificationsService {
     if (movedTasks.length === 0) return null;
     const summary = movedTasks.map((m) => `• ${m.taskTitle} → ${m.toTime}`).join('\n');
     return this.create(userId, {
-      title: `🤖 IA reorganizou ${movedTasks.length} tarefa(s)`,
+      title: `IA reorganizou ${movedTasks.length} tarefa(s)`,
       body: `Para liberar espaço para o novo compromisso:\n${summary}`,
       type: 'info',
       relatedType: 'ai_reorg',

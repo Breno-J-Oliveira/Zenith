@@ -4,6 +4,7 @@ import { Suspense, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { addCivilDays, getCivilDate, getCivilTime, ZENITH_TIME_ZONE } from '../../../../packages/shared/src/civil-date';
 import type { Task } from '../../../../packages/shared/src/types';
+import { TaskSteps, DayReview } from './Execution';
 import { FocusSession } from './FocusSession';
 import { Deadline } from './Deadline';
 import { TaskHistory } from './TaskHistory';
@@ -284,6 +285,7 @@ function HojePageContent() {
         <summary className="cursor-pointer py-3" aria-label={`Nota: ${task.title}`}>Nota</summary>
         <p className="whitespace-pre-wrap break-words pb-2">{task.description}</p>
       </details>}
+      <TaskSteps key={task.id} task={task} />
       <Deadline task={task} today={today} busy={pendingIds.includes(task.id)}
         onSave={deadline => changeTask(task, { deadline })} />
     </>;
@@ -527,6 +529,7 @@ function HojePageContent() {
           </section>
         )}
 
+        <DayReview key={today} today={today} tasks={personalToday} incomplete={tasksLoading || tasksError} />
         <FocusSession tasks={personalToday} onComplete={task => changeTask(task, { completed: true })} />
         <DayPlanner key={today} date={today} items={items} schedule={events} incomplete={loading || calendarError || tasksError} />
 

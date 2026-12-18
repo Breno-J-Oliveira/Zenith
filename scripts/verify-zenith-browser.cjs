@@ -442,6 +442,34 @@ async function verify() {
     await focusSession.getByRole('button', { name: 'Encerrar foco' }).click();
     assert.equal((await request(api + '/tasks/' + firstChoice.id, { token: ownerToken })).completed, false);
 
+    await focusSession.getByRole('combobox').selectOption(firstChoice.id);
+    await focusSession.getByRole('button', { name: 'Iniciar foco' }).click();
+    await focusSession.getByRole('button', { name: 'Salvar sessão e encerrar' }).click();
+    await focusSession.getByText('Sessão salva no histórico. A tarefa continua pendente.').waitFor();
+    await focusSession.locator('summary').filter({ hasText: 'Histórico de foco' }).click();
+    await focusSession.locator('ol strong').filter({ hasText: firstChoice.title }).first().waitFor();
+    const stepHeader = page.locator('summary').filter({ hasText: 'Subtarefas' });
+    const stepsForTask = page.getByLabel('Subtarefas: ' + firstChoice.title, { exact: true });
+    await stepHeader.first().waitFor();
+    await stepsForTask.click();
+    await page.getByLabel('Uma subtarefa por linha').fill('Preparar material\nSeparar exercícios');
+    await page.getByRole('button', { name: 'Adicionar subtarefas' }).click();
+    await page.getByRole('checkbox', { name: 'Preparar material' }).check();
+    await page.getByText('1 de 2 concluídas', { exact: true }).waitFor();
+    await page.getByText('Fechar o dia', { exact: true }).click();
+    const reviewNote = page.getByLabel('Nota de fechamento (opcional)');
+    await reviewNote.fill('Retomar os exercícios amanhã.');
+    await page.getByRole('button', { name: 'Salvar fechamento' }).click();
+    await page.getByText('Fechamento salvo.', { exact: true }).waitFor();
+    await page.reload();
+    await stepsForTask.click();
+    await page.getByText('1 de 2 concluídas', { exact: true }).waitFor();
+    await page.getByText('Fechar o dia', { exact: true }).click();
+    assert.equal(await reviewNote.inputValue(), 'Retomar os exercícios amanhã.');
+    await request(api + '/execution/checklists/' + firstChoice.id, { token: visitorToken, expected: 404 });
+    assert.equal((await request(api + '/execution/reviews/' + civilToday, { token: visitorToken })).note, '');
+    await page.getByText('Fechar o dia', { exact: true }).click();
+
     const generatedRoutineTitle = 'Rotina criada automaticamente';
     const dailyRoutine = await request(api + '/routines', {
       body: { title: generatedRoutineTitle, frequency: 'daily', time: '09:30', duration: 20 },
@@ -492,6 +520,17 @@ async function verify() {
     const ownerReminders = await reminders(ownerToken);
     assert.equal(ownerReminders.filter(item => item.relatedId === dailyRoutine.id).length, 1);
     assert.ok(!(await reminders(visitorToken)).some(item => item.relatedId === dailyRoutine.id));
+    await page.getByRole('button', { name: 'Notificações', exact: true }).click();
+    const notificationCenter = page.getByRole('dialog', { name: 'Notificações' });
+    await notificationCenter.getByRole('button', { name: 'Não lidas', exact: true }).click();
+    await notificationCenter.getByRole('button', { name: 'Abrir rotina' }).click();
+    await notificationCenter.locator('strong').filter({ hasText: generatedRoutineTitle }).first().waitFor();
+    await notificationCenter.getByRole('button', { name: 'Marcar como lida', exact: true }).click();
+    await notificationCenter.getByText('Notificação lida.', { exact: true }).waitFor();
+    await notificationCenter.getByRole('button', { name: 'Lidas', exact: true }).click();
+    await notificationCenter.getByRole('button', { name: 'Abrir rotina' }).waitFor();
+    await page.keyboard.press('Escape');
+    await notificationCenter.waitFor({ state: 'hidden' });
     const beforeValidation = await request(api + '/export/json', { token: ownerToken });
     const invalidWrites = [
       ['POST', '/tasks', { title: 'Tarefa fictícia', date: '2026-02-30' }, 'date'],
@@ -1189,6 +1228,19 @@ async function verify() {
     assert.equal(restoredTaskFromArchive.deadline, tomorrowDate);
     assert.equal(restoredTaskFromArchive.bucket, 'inbox');
     assert.ok(!restoredTaskFromArchive.date);
+    const project = await request(api + '/goals', { token: ownerToken, body: { title: 'Projeto de estudo' }, expected: 201 });
+    const projectTask = await request(api + '/tasks', { token: ownerToken, body: { title: 'Preparar roteiro', goalId: project.id }, expected: 201 });
+    await page.goto(web + '/metas/');
+    await page.getByRole('button', { name: 'Abrir detalhes de ' + project.title }).click();
+    const projectFilter = page.getByLabel('Filtrar tarefas de ' + project.title);
+    await projectFilter.selectOption('unscheduled');
+    const [plannedProject] = await Promise.all([
+      page.waitForResponse(response => response.url() === api + '/tasks/' + projectTask.id && response.request().method() === 'PUT'),
+      page.getByRole('button', { name: 'Planejar para hoje: ' + projectTask.title }).click(),
+    ]);
+    assert.equal((await plannedProject.json()).date, civilToday);
+    await projectFilter.selectOption('pending');
+    await page.getByRole('button', { name: 'Planejar para hoje: ' + projectTask.title }).waitFor();
     const closure = api + '/auth/close-account';
     await request(closure, { token: visitorToken, body: { confirmation: 'incompleta', password: visitor.password }, expected: 400 });
     await request(api + '/auth/me', { token: visitorToken });

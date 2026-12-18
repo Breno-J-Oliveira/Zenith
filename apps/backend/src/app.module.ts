@@ -1,3 +1,4 @@
+import { FocusModule } from './focus/focus.module';
 import { DayPlanModule } from './day-plan/day-plan.module';
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
@@ -35,6 +36,7 @@ import { NexusAuthGuard } from './auth/auth.guard';
     }),
     PrismaModule,
     DayPlanModule,
+    FocusModule,
     AuthModule,
     AIModule,
     GoalsModule,

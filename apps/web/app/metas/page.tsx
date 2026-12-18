@@ -181,7 +181,8 @@ function GoalsPageContent() {
                   await apiPost('/tasks', { title: title.trim(), goalId: goal.id });
                   setTasks(prev => ({ ...prev, [goal.id]: '' }));
                 }, 'Não foi possível adicionar a tarefa. Seu texto foi mantido.')}
-                onToggleTask={id => void change(goal.id, () => apiPatch(`/tasks/${id}/toggle`), 'Não foi possível atualizar a tarefa.')}
+                onToggleTask={(id, completed) => void change(goal.id, () => apiPut(`/tasks/${id}`, { completed }), 'Não foi possível atualizar a tarefa.')}
+                onPlanTask={(id, date) => void change(goal.id, () => apiPut(`/tasks/${id}`, { date }), 'Não foi possível atualizar a data. Tente novamente.')}
                 onDeleteTask={id => void change(goal.id, () => apiDelete(`/tasks/${id}`), 'Não foi possível excluir a tarefa.')} />
             ))}
           </div>

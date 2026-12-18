@@ -17,6 +17,7 @@ model User {
   createdAt    DateTime @default(now())
 
   dayPlans     DayPlan[]
+  reviews      DailyReview[]
   goals        Goal[]
   tasks        Task[]
   routines     Routine[]
@@ -82,6 +83,8 @@ model Task {
   goal        Goal?    @relation(fields: [goalId], references: [id], onDelete: Cascade)
 
   activities TaskActivity[]
+  focusSessions FocusSession[]
+  checklist TaskChecklist?
 
   @@index([userId])
   @@index([goalId])
@@ -340,4 +343,32 @@ model TaskActivity {
 model ClosedAccount {
   subjectHash String @id
   cleanupPending Boolean @default(true)
+}
+
+model TaskChecklist {
+  taskId String @id
+  items String
+  revision Int @default(1)
+  task Task @relation(fields:[taskId],references:[id],onDelete:Cascade)
+}
+
+model DailyReview {
+  id String @id @default(cuid())
+  userId String
+  date String
+  note String
+  revision Int @default(1)
+  user User @relation(fields:[userId],references:[id],onDelete:Cascade)
+  @@unique([userId,date])
+}
+
+model FocusSession {
+  id String @id
+  userId String
+  taskId String
+  durationSeconds Int
+  createdAt DateTime @default(now())
+  task Task @relation(fields:[taskId],references:[id],onDelete:Cascade)
+  @@index([userId,createdAt])
+  @@index([taskId])
 }

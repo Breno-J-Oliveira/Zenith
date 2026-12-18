@@ -254,6 +254,20 @@ export class ImportService {
         increment('tasks');
       }
 
+      for (const list of data.checklists ?? []) {
+        const taskId = list.id;
+        const task = await tx.task.findFirst({ where: { id: taskId, userId, goalId: null, routineId: null, milestoneId: null } });
+        if (!task) throw new JsonImportFailure('A lista exige uma tarefa pessoal desta conta.');
+        const items = JSON.stringify(list.items);
+        await tx.taskChecklist.upsert({ where: { taskId }, create: { taskId, items }, update: { items, revision: { increment: 1 } } });
+        increment('checklists');
+      }
+      for (const { date, note } of data.dailyReviews ?? []) {
+        await tx.dailyReview.upsert({ where: { userId_date: { userId, date } },
+          create: { userId, date, note }, update: { note, revision: { increment: 1 } } });
+        increment('dailyReviews');
+      }
+
       for (const plan of data.dayPlans ?? []) {
         const priorities = plan.priorities!;
         const tasks = await tx.task.findMany({ where: { userId, id: { in: priorities }, date: plan.date, status: { not: 'CANCELLED' } }, select: { id: true } });

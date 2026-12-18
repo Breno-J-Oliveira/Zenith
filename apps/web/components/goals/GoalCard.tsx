@@ -1,5 +1,7 @@
 import type { Goal, GoalStatus } from '@zenith/shared';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
+import { getCivilDate } from '../../../../packages/shared/src/civil-date';
+import { ProjectTaskPlan } from './ProjectTaskPlan';
 import { ChevronDown, Flag, ListChecks, Pencil, Plus, Trash2 } from 'lucide-react';
 import { categoryLabels, priorityLabels } from './GoalForm';
 import { GoalDeadline, MilestoneItem } from './MilestoneItem';
@@ -20,7 +22,7 @@ const statusClasses: Record<GoalStatus, string> = {
 };
 
 export function calcProgress(goal: Goal): number {
-  const items = [...goal.milestones, ...goal.tasks];
+  const items = [...goal.milestones, ...goal.tasks.filter(task => task.status !== 'CANCELLED')];
   return items.length ? Math.round((items.filter(item => item.completed).length / items.length) * 100) : 0;
 }
 
@@ -38,7 +40,8 @@ interface GoalCardProps {
   onToggleMilestone: (milestoneId: string) => void;
   onDeleteMilestone: (milestoneId: string) => void;
   onAddTask: (title: string) => void;
-  onToggleTask: (taskId: string) => void;
+  onToggleTask: (taskId: string, completed: boolean) => void;
+  onPlanTask: (taskId: string, date: string | null) => void;
   onDeleteTask: (taskId: string) => void;
   newMilestoneValue: string;
   onNewMilestoneChange: (value: string) => void;
@@ -84,10 +87,18 @@ export function GoalCard({
   goal, isExpanded, busy, error, editForm, onEdit, onToggleExpand,
   onStatusChange, onDelete,
   onAddMilestone, onToggleMilestone, onDeleteMilestone,
-  onAddTask, onToggleTask, onDeleteTask,
+  onAddTask, onToggleTask, onPlanTask, onDeleteTask,
   newMilestoneValue, onNewMilestoneChange,
   newTaskValue, onNewTaskChange,
 }: GoalCardProps) {
+  const [taskFilter, setTaskFilter] = useState('all');
+  const pending = goal.tasks.filter(task => task.status === 'ACTIVE' && !task.completed)
+    .sort((a, b) => (a.date ?? 'z').localeCompare(b.date ?? 'z') || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+  const done = goal.tasks.filter(task => task.completed && task.status !== 'CANCELLED');
+  const unscheduled = pending.filter(task => !task.date);
+  const visible = taskFilter === 'pending' ? pending : taskFilter === 'done' ? done :
+    taskFilter === 'unscheduled' ? unscheduled : [...pending, ...done, ...goal.tasks.filter(task => task.status === 'CANCELLED')];
+  const next = pending[0];
   const detailsId = `meta-detalhes-${goal.id}`;
 
   return (
@@ -119,6 +130,14 @@ export function GoalCard({
         </div>
         {goal.description && (
           <p className="whitespace-pre-line text-sm text-dim [overflow-wrap:anywhere]">{goal.description}</p>
+        )}
+        {goal.status === 'ACTIVE' && next && (
+          <p className="text-sm [overflow-wrap:anywhere]">
+            <span className="font-semibold">Próxima ação</span> · {next.title}
+            {next.date && <span className="ml-2 inline-flex items-center gap-1 text-dim">
+              {next.date < getCivilDate() && 'Atrasada'} <GoalDeadline deadline={next.date} />
+            </span>}
+          </p>
         )}
         <ProgressBar progress={calcProgress(goal)} label={`Progresso de ${goal.title}`} />
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-dim">
@@ -189,21 +208,39 @@ export function GoalCard({
                     <ListChecks size={16} aria-hidden="true" /> Tarefas
                   </h3>
                   {goal.tasks.length > 0 ? (
-                    <ul>
-                      {goal.tasks.map(task => (
-                        <MilestoneItem
-                          key={task.id}
-                          title={task.title}
-                          completed={task.completed}
-                          disabled={busy}
-                          kind="tarefa"
-                          onToggle={() => onToggleTask(task.id)}
-                          onDelete={() => onDeleteTask(task.id)}
-                        />
-                      ))}
-                    </ul>
+                    <>
+                      <p role="status" className="mt-2 text-sm text-dim">
+                        {done.length} de {pending.length + done.length} tarefas concluídas
+                      </p>
+                      <select aria-label={`Filtrar tarefas de ${goal.title}`} className="input mt-2 min-h-11 w-full"
+                        value={taskFilter} onChange={event => setTaskFilter(event.target.value)}>
+                        <option value="all">Todas ({goal.tasks.length})</option>
+                        <option value="pending">Pendentes ({pending.length})</option>
+                        <option value="unscheduled">Sem data ({unscheduled.length})</option>
+                        <option value="done">Concluídas ({done.length})</option>
+                      </select>
+                      {!visible.length && <p className="mt-2 text-sm text-dim">Nenhuma tarefa com esse filtro.</p>}
+                      <ul>
+                        {visible.map(task => (
+                          <MilestoneItem
+                            key={task.id}
+                            title={task.title}
+                            completed={task.completed}
+                            disabled={busy}
+                            kind="tarefa"
+                            cancelled={task.status === 'CANCELLED'}
+                            onToggle={() => onToggleTask(task.id, !task.completed)}
+                            onDelete={() => onDeleteTask(task.id)}
+                          >
+                            {task.status === 'CANCELLED' ? <p className="mb-2 text-sm text-dim">Cancelada</p>
+                              : !task.completed && <ProjectTaskPlan key={task.date ?? 'empty'} task={task} busy={busy}
+                                onPlan={date => onPlanTask(task.id, date)} />}
+                          </MilestoneItem>
+                        ))}
+                      </ul>
+                    </>
                   ) : <p className="mt-1 text-sm text-dim">Nenhuma tarefa vinculada.</p>}
-                  <AddGoalItem kind="tarefa" title={newTaskValue} onChange={onNewTaskChange} onAdd={onAddTask} disabled={busy} />
+                  <AddGoalItem kind="tarefa" title={newTaskValue} onChange={onNewTaskChange} onAdd={title => { setTaskFilter('all'); onAddTask(title); }} disabled={busy} />
                 </div>
               </section>
             </div>

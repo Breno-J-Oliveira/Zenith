@@ -24,6 +24,9 @@ interface ImportPreview {
 const importLabels: Record<string, string> = {
   goals: 'Metas',
   tasks: 'Tarefas',
+  checklists: 'Listas de subtarefas',
+  dailyReviews: 'Fechamentos diários',
+  focusSessions: 'Sessões de foco (somente exportação)',
   dayPlans: 'Planos do dia',
   taskActivities: 'Histórico de tarefas (somente exportação)',
   routines: 'Rotinas',

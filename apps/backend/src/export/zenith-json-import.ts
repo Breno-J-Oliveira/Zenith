@@ -1,3 +1,4 @@
+import { isChecklist, type Step } from '../day-plan/checklist';
 import { routineFrequencyPattern } from '../routines/occurs-on';
 import { isCivilDate } from '../common/is-civil-date';
 import { PAGE_EXPORT_VERSION, planPageImport, type PageImportPlan } from './zenith-page-transfer';
@@ -13,6 +14,7 @@ export interface JsonImportMilestone extends JsonRecord {
 }
 
 type Scalar = {
+  steps: Step[];
   capacity: number;
   priorities: string[];
   string: string;
@@ -34,6 +36,8 @@ type Scalar = {
 type ImportField = keyof Scalar;
 
 const requiredFields = {
+  checklists: [],
+  dailyReviews: ['date', 'note'],
   dayPlans: ['date'],
   goals: ['title'],
   tasks: ['title'],
@@ -45,6 +49,8 @@ const requiredFields = {
 type ImportKey = keyof typeof requiredFields;
 
 const optionalFields = {
+  checklists: { items: 'steps' },
+  dailyReviews: {},
   dayPlans: { capacityMinutes: 'capacity', priorities: 'priorities' },
   goals: {
     description: 'nullableString', category: 'string', priority: 'string', status: 'goalStatus',
@@ -64,7 +70,7 @@ const optionalFields = {
 } as const satisfies Record<ImportKey, Record<string, ImportField>>;
 
 const importKeys = Object.keys(requiredFields) as ImportKey[];
-const omittedCollections = new Set(['taskActivities', 'databases', 'notifications', 'chatThreads', 'chatMessages']);
+const omittedCollections = new Set(['focusSessions', 'taskActivities', 'databases', 'notifications', 'chatThreads', 'chatMessages']);
 
 type ImportRecord<Key extends ImportKey> = JsonRecord & { id: string } &
   Record<(typeof requiredFields)[Key][number], string> & {
@@ -117,6 +123,7 @@ const fieldChecks: Record<ImportField, (value: unknown) => boolean> = {
   string: value => typeof value === 'string',
   nullableString: value => value === null || typeof value === 'string',
   nullableIdentifier: value => value === null || isIdentifier(value),
+  steps: isChecklist,
   nullableDate: value => value === null || isCivilDate(value),
   time: isTime,
   nullableTime: value => value === null || isTime(value),
@@ -194,6 +201,8 @@ export function planJsonImport(buffer: Buffer): JsonImportPlan {
       if (!Object.entries(optionalFields[key]).every(([field, type]) => entry[field] === undefined || fieldChecks[type](entry[field]))) return false;
       if (key === 'appointments' &&
           (!isCivilDate(entry.date) || !isTime(entry.startTime) || !isTime(entry.endTime) || entry.endTime <= entry.startTime)) return false;
+      if (key === 'checklists' && !isChecklist(entry.items)) return false;
+      if (key === 'dailyReviews' && (!isCivilDate(entry.date) || typeof entry.note !== 'string' || entry.note.length > 2000)) return false;
       if (key === 'dayPlans' && (!isCivilDate(entry.date) || entry.capacityMinutes === undefined || !Array.isArray(entry.priorities))) return false;
       ids.add(entry.id);
       return true;
@@ -207,6 +216,9 @@ export function planJsonImport(buffer: Buffer): JsonImportPlan {
 
   if (plan.data.dayPlans && new Set(plan.data.dayPlans.map(plan => plan.date)).size !== plan.data.dayPlans.length) {
     plan.errors.push('Os planos contêm datas repetidas.');
+  }
+  if (plan.data.dailyReviews && new Set(plan.data.dailyReviews.map(row => row.date)).size !== plan.data.dailyReviews.length) {
+    plan.errors.push('Há fechamentos repetidos para o mesmo dia.');
   }
   validateGoalMilestones(plan);
 

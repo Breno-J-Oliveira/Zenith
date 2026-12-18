@@ -24,7 +24,7 @@ export class ExportService {
     this.logger.log(`Exportando dados JSON para userId=${userId}`);
     const [
       goals, tasks, routines, appointments,
-      pages, databases, notifications, chatThreads, chatMessages, dayPlans, taskActivities,
+      pages, databases, notifications, chatThreads, chatMessages, checklists, dailyReviews, focusSessions, dayPlans, taskActivities,
     ] = await this.prisma.$transaction([
       this.prisma.goal.findMany({ where: { userId }, include: { milestones: true } }),
       this.prisma.task.findMany({ where: { userId } }),
@@ -38,6 +38,9 @@ export class ExportService {
       this.prisma.notification.findMany({ where: { userId } }),
       this.prisma.chatThread.findMany({ where: { userId } }),
       this.prisma.chatMessage.findMany({ where: { thread: { userId } } }),
+      this.prisma.taskChecklist.findMany({ where: { task: { userId } } }),
+      this.prisma.dailyReview.findMany({ where: { userId } }),
+      this.prisma.focusSession.findMany({ where: { userId, task: { userId } } }),
       this.prisma.dayPlan.findMany({ where: { userId } }),
       this.prisma.taskActivity.findMany({ where: { userId }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] }),
     ]);
@@ -53,6 +56,9 @@ export class ExportService {
           const task = taskById.get(id);
           return task && task.date === plan.date && task.status !== 'CANCELLED';
         }) })) } : {}),
+        ...(checklists.length ? { checklists: checklists.map(row => ({ id: row.taskId, items: JSON.parse(row.items) })) } : {}),
+        ...(dailyReviews.length ? { dailyReviews } : {}),
+        ...(focusSessions.length ? { focusSessions } : {}),
         ...(taskActivities.length ? { taskActivities } : {}),
         goals,
         tasks,
